@@ -1,0 +1,115 @@
+"""stdio MCP server exposing the UniRigFlow tools.
+
+Run:  unirigflow-mcp   (or)   python -m unirigflow.server
+Transport is always stdio: the MCP client spawns this process.
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Any
+
+from fastmcp import FastMCP
+
+from .context import AppContext
+from .tools import inspect as inspect_tool
+from .tools import postprocess as postprocess_tool
+from .tools import rig as rig_tool
+
+INSTRUCTIONS = """UniRigFlow turns an unrigged character model into a Godot-ready rigged GLB through a local pipeline.
+Typical order for a full pipeline:
+1. rig_character(model_path) -> creates workspace/out/<name>_rigged.glb (needs NVIDIA CUDA; may take minutes)
+2. postprocess_rig(rigged_path) -> adds a single 'root' bone, normalises bone names and weights, exports workspace/out/<name>_godot.glb
+3. inspect_rig(glb_path) -> read-only health report (bone count, root bones, influences, unweighted vertices)
+All paths are relative to the workspace root unless absolute, and must stay inside the workspace.
+Long rigging runs: pass job=true, then poll get_job(job_id); cancel with cancel_job(job_id).
+Errors carry a code (INPUT_INVALID, PATH_DENIED, BACKEND_MISSING, GPU_UNAVAILABLE, TIMEOUT, PROCESS_FAILED, CANCELLED, NOT_FOUND).
+"""
+
+
+def create_server(ctx: AppContext | None = None) -> FastMCP:
+    ctx = ctx or AppContext.from_env()
+    mcp = FastMCP(name="UniRigFlow", instructions=INSTRUCTIONS)
+
+    @mcp.tool(
+        name="rig_character",
+        description=(
+            "Run UniRig auto-rigging on a model inside the workspace and return the path of a rigged GLB. "
+            "Accepts .glb/.gltf/.obj/.fbx. With job=true returns a job_id immediately (recommended for clients "
+            "with short timeouts); poll get_job(job_id)."
+        ),
+    )
+    def rig_character(model_path: str, output_name: str | None = None, seed: int = 0, job: bool = False) -> dict[str, Any]:
+        params = rig_tool.make_params(model_path, output_name, seed)
+        rig_tool.validate_rig(ctx, params)  # fail fast before queueing
+        job_params = params.model_dump()
+        runner = lambda handle: rig_tool.run_rig(ctx, params, cancel_event=handle.cancel_event)  # noqa: E731
+        if job:
+            return ctx.jobs.submit("rig_character", job_params, runner)
+        return ctx.jobs.run_now("rig_character", job_params, runner)
+
+    @mcp.tool(
+        name="postprocess_rig",
+        description=(
+            "Post-process a rigged GLB with Blender headless: ensure a single root bone, normalise bone names, "
+            "clean weights (max 4 influences, drop tiny weights), export a Godot-friendly GLB and a JSON report. "
+            "options: {root_name='root', add_root='auto'|'always'|'never', rename='normalize'|'keep', "
+            "max_influences=1..8, weight_threshold=0..0.5}."
+        ),
+    )
+    def postprocess_rig(rigged_path: str, output_name: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        params = postprocess_tool.make_params(rigged_path, output_name, options)
+        postprocess_tool.validate_postprocess(ctx, params)  # fail fast before doing any work
+        return ctx.jobs.run_now(
+            "postprocess_rig",
+            params.model_dump(),
+            lambda handle: postprocess_tool.run_postprocess(ctx, params, cancel_event=handle.cancel_event),
+        )
+
+    @mcp.tool(
+        name="inspect_rig",
+        description=(
+            "Read-only inspection of a .glb inside the workspace (no Blender/GPU needed): bone count, root bones, "
+            "max weight influences, unweighted vertices, joint reference errors and name warnings."
+        ),
+    )
+    def inspect_rig(glb_path: str) -> dict[str, Any]:
+        return inspect_tool.run_inspect(ctx, glb_path)
+
+    @mcp.tool(name="get_job", description="Get status/progress/result/error of a job by job_id.")
+    def get_job(job_id: str) -> dict[str, Any]:
+        return ctx.jobs.get(job_id)
+
+    @mcp.tool(name="list_jobs", description="List the most recent jobs (newest first).")
+    def list_jobs(limit: int = 10) -> dict[str, Any]:
+        limit = max(1, min(int(limit), 50))
+        items = ctx.jobs.store.list_recent(limit)
+        return {
+            "ok": True,
+            "jobs": [
+                {"job_id": j["id"], "tool": j["tool"], "status": j["status"], "created_at": j["created_at"]} for j in items
+            ],
+        }
+
+    @mcp.tool(name="cancel_job", description="Request cancellation of a queued/running job.")
+    def cancel_job(job_id: str) -> dict[str, Any]:
+        return ctx.jobs.cancel(job_id)
+
+    return mcp
+
+
+def main() -> None:
+    try:
+        ctx = AppContext.from_env()
+    except (ValueError, OSError) as exc:
+        print(f"unirigflow: 配置错误: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    mcp = create_server(ctx)
+    try:
+        mcp.run(transport="stdio", show_banner=False)
+    except TypeError:  # older fastmcp without show_banner
+        mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

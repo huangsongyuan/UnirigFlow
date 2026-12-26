@@ -1,0 +1,24 @@
+# OS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Runtime data
+workspace/*
+!workspace/.gitkeep
+*.log
+
+# Model weights are never stored in this repo
+models/
+*.safetensors
+*.ckpt
+*.bin
+*.pth

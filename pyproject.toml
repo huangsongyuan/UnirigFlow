@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "unirigflow"
+version = "0.1.0"
+description = "Unofficial MCP orchestration layer: UniRig auto-rigging + Blender rig post-processing"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "UniRigFlow contributors" }]
+keywords = ["mcp", "unirig", "blender", "rigging", "godot", "glb"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = [
+  "fastmcp>=2.10,<4",
+  "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+unirigflow-mcp = "unirigflow.server:main"
+unirigflow-doctor = "unirigflow.doctor:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/unirigflow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "gpu: needs an NVIDIA GPU and the UniRig backend (skipped by default)",
+  "blender: needs a local Blender binary (skipped if not found)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

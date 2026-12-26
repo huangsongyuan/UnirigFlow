@@ -1,0 +1,15 @@
+# DeepSeek Harness (DSH) profile patch: mount UniRigFlow as a local stdio MCP server.
+# Replace <REPO> with the absolute path of this repository.
+# Field names can differ between DSH versions - follow your DSH profile documentation
+# and keep the command/args/env values as below.
+mcp:
+  servers:
+    unirigflow:
+      transport: stdio
+      command: <REPO>/.venv/bin/python
+      args:
+        - -m
+        - unirigflow.server
+      env:
+        UNIRIGFLOW_WORKSPACE: <REPO>/workspace
+        UNIRIGFLOW_RIG_TIMEOUT: "1800"

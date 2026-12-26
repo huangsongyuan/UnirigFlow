@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "unirigflow": {
+      "command": "<REPO>/.venv/bin/python",
+      "args": ["-m", "unirigflow.server"],
+      "env": {
+        "UNIRIGFLOW_WORKSPACE": "<REPO>/workspace",
+        "UNIRIGFLOW_RIG_TIMEOUT": "1800"
+      }
+    }
+  }
+}

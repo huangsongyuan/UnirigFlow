@@ -1,0 +1,111 @@
+# UniRigFlow 项目规划
+
+> 非官方编排层：UniRig 自动绑定 + Blender 后处理，通过 stdio MCP 提供给任意 MCP 客户端。
+> 与 VAST-AI（UniRig）、Blender Foundation、DeepSeek 均无关联。
+
+## 1. 定位与非目标
+
+- **是什么**：一个本地 stdio MCP Server + 安装脚本 + Blender 后处理脚本，把 "自动绑定 → 修复 → 导出 Godot 可用 GLB" 做成两个工具调用。
+- **不是什么**：不是 Blender 插件，不是某个客户端的专属插件，不是托管服务，不打包 UniRig 源码/权重/Blender 二进制。
+- **分发形态**：git clone 仓库（带 install 脚本），或 `uvx unirigflow-mcp`（M2 以后，仅启动轻量 Server，重依赖由 install 脚本装到独立 venv）。
+
+## 2. 架构决策
+
+1. **进程隔离**：Server 与 UniRig 依赖分开。Server venv 只装 fastmcp/pydantic（无 torch）；UniRig 在独立 venv（`~/.local/share/unirigflow/unirig-venv`）里跑，通过子进程调用固定 commit 的 UniRig 推理入口。Blender 通过 `blender --background --python` 子进程调用。
+   - 好处：重依赖翻车不影响 Server 启动；macOS 可运行 postprocess-only；子进程边界也让 MIT 代码与 Blender GPL 保持距离。
+2. **传输**：stdio 唯一。所有客户端用同一段 `command/args` 配置。
+3. **长任务**：工具默认阻塞并发送 MCP progress 通知；同时提供可选 job 模式（`rig_character(..., job=true)` → `get_job(job_id)`），不依赖客户端超时。
+4. **GPU 串行**：文件锁保证同一时间只有一个 UniRig 推理，避免显存 OOM。
+5. **路径白名单**：所有入参路径 `resolve(strict=True)` 后必须位于 `UNIRIGFLOW_WORKSPACE` 下，拒绝 symlink 逃逸、拒绝 workspace 内可执行文件。
+
+## 3. 仓库结构
+
+```
+unirigflow/
+├── README.md                  # 首段非官方声明、硬件要求、客户端接入
+├── LICENSE                    # MIT（本项目代码）
+├── THIRD_PARTY_NOTICES.md     # UniRig MIT、Blender GPL、权重与依赖说明
+├── pyproject.toml             # 包 + console script: unirigflow-mcp
+├── install.sh                 # Linux / WSL2
+├── install.ps1                # Windows：检测后引导 WSL2
+├── PLAN.md
+├── scripts/
+│   ├── fetch_weights.py       # M1：HuggingFace 固定 revision 拉取，校验 sha256，带 --yes
+│   ├── doctor.py              # 薄封装，转调 unirigflow.doctor
+│   └── smoke.sh               # 冒烟脚本
+├── src/unirigflow/
+│   ├── server.py              # FastMCP 入口（轻量）
+│   ├── config.py              # 环境变量与默认值
+│   ├── safety.py              # 路径白名单、子进程封装
+│   ├── jobs.py                # job 存储 + GPU 锁
+│   ├── tools/rig.py           # rig_character
+│   ├── tools/postprocess.py   # postprocess_rig
+│   ├── tools/inspect.py       # inspect_rig
+│   └── backends/unirig.py     # 适配固定 commit 的 UniRig CLI
+│   └── backends/blender.py    # 定位 blender 二进制并调用
+│   └── blender_scripts/fix_rig.py # 导入、root 骨、重命名、权重清理、导出 GLB、报告 JSON（随包分发）
+├── config/
+│   ├── dsh_patch.yml
+│   └── claude_desktop_config.json.example
+├── tests/                     # 单元测试（无 GPU）；gpu/blender 标记的集成测试
+├── docs/install-matrix.md
+└── workspace/                 # gitignore，仅 .gitkeep
+```
+
+## 4. 工具契约（草案）
+
+| 工具 | 入参 | 出参（结构化） |
+|---|---|---|
+| `rig_character` | `model_path`(workspace 内), `output_name?`, `seed?=0`, `job?=false` | `{rigged_path, duration_s, warnings[]}` 或 `{job_id}` |
+| `postprocess_rig` | `rigged_path`, `output_name?`, `options?: {root_bone?, rename_scheme?, weight_threshold?}` | `{output_path, report: {bones_added, bones_renamed, weights_cleaned, warnings[]}}` |
+| `inspect_rig` | `glb_path` | `{bone_count, root_bones[], max_influences, unweighted_vertices, issues[]}` |
+| `get_job` / `cancel_job` | `job_id` | 状态、日志尾部、结果 |
+
+约定：
+- 所有输出落在 `workspace/out/`，同名覆盖前先写临时文件再原子重命名。
+- 错误分类型返回可操作提示：`INPUT_INVALID` / `BACKEND_MISSING` / `GPU_UNAVAILABLE` / `TIMEOUT` / `PROCESS_FAILED`（附日志末尾 50 行）。
+- 输入扩展名白名单以 UniRig 实际支持为准（glb/gltf/obj/fbx），大小上限默认 200 MB，可配置。
+- 工具运行期不联网；只有 `fetch_weights.py` 和 install 联网。
+- 子进程：list 传参、无 shell、最小化 env、超时 kill、捕获输出截断。
+
+## 5. 安装矩阵（install.sh 决策树）
+
+1. 平台：Linux/WSL2 继续；Windows 原生 → 提示并给出 WSL2 步骤；macOS → 仅装 Server + 配 Blender，跳过 UniRig，`rig_character` 返回 `GPU_UNAVAILABLE`。
+2. GPU：`nvidia-smi` → 驱动/CUDA 版本 → 从内置兼容表选 torch cuXX wheel → `spconv-cuXXX`+`cumm` → `torch_scatter`（pyg wheel 索引 URL 按 torch 版本生成）。
+3. `flash-attn`：默认不装（需 nvcc + 编译），`--with-flash-attn` 才尝试；失败不致命，给出警告。
+4. UniRig：clone 到缓存目录并 checkout 固定 commit；只保留推理所需文件；运行方式以该 commit 的实际入口为准（M1 时确定并写进 `backends/unirig.py`）。
+5. Blender：`UNIRIGFLOW_BLENDER` > PATH > 常见安装路径（macOS 的 `/Applications/Blender.app/Contents/MacOS/Blender`、Windows Program Files）。未找到则 postprocess/inspect 不可用，其余正常。
+6. 权重：`scripts/fetch_weights.py` 单独执行，固定 HF revision + sha256，缓存到 `~/.local/share/unirigflow/models`，不进仓库。
+7. 最后跑 `doctor.py`，输出环境表与退出码。
+
+## 6. 里程碑
+
+- **M0 骨架（无 GPU 可验证）✅ 完成**：仓库骨架、LICENSE/THIRD_PARTY_NOTICES、README 声明、config 示例、`safety.py`+`config.py`+`jobs.py` 与单元测试、Server 能启动并在后端缺失时给出清晰错误、ruff CI。
+- **M1 首个可用版本**（交接清单见 docs/m1-todo.md）：Linux/WSL2 + NVIDIA 端到端跑通 `install.sh → fetch_weights → rig_character → postprocess_rig → GLB`；一个示例模型与演示；`inspect_rig` 基础版。
+- **M2 健壮性**：job 模式 + progress、GPU 锁、超时/取消、`doctor.py`、WSL 指南、DSH / Claude Desktop 配置实测、日志轮转。
+- **M3 分发与社区**：PyPI 发布（`uvx unirigflow-mcp`）、`install.ps1` 的 WSL 引导、GitHub Release（不含权重与 Blender）、CONTRIBUTING、issue 模板、macOS postprocess-only 路径、可选薄插件 manifest（仅指向仓库）。
+- **明确不做**：原生 Windows CUDA、FBX 专属优化、自动 LOD、Godot 工程导入测试。
+
+## 7. 测试与 CI
+
+- CI（ubuntu，无 GPU）：ruff + pytest 单元测试（safety/jobs/config/输出解析）。
+- 集成测试标记 `@pytest.mark.gpu` / `@pytest.mark.blender`，本地或带 Blender 的容器里手动跑。
+- M1 结束前必须有：一个端到端冒烟脚本 `scripts/smoke.sh`，用示例模型跑通全链路。
+
+## 8. 许可与合规检查清单
+
+- [ ] LICENSE = MIT，版权人 "UniRigFlow contributors"
+- [ ] THIRD_PARTY_NOTICES.md 列 UniRig（MIT + commit 链接）、Blender（GPL-2.1+，未分发、仅子进程调用）、权重（不随仓库分发，商用自评）、主要依赖许可
+- [ ] README 顶部显眼声明非官方、无关联
+- [ ] 仓库 .gitignore 排除 workspace 产物、权重、venv
+- [ ] 不打包、不镜像任何模型权重文件
+
+## 9. 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `UNIRIGFLOW_WORKSPACE` | checkout 时 `<repo>/workspace`，否则 `~/UniRigFlow/workspace` | 路径白名单根 |
+| `UNIRIGFLOW_BLENDER` | 自动探测 | blender 可执行文件 |
+| `UNIRIGFLOW_DATA_DIR` | `~/.local/share/unirigflow` | venv、权重、日志、job 状态 |
+| `UNIRIGFLOW_RIG_TIMEOUT` | 1800 | 秒 |
+| `UNIRIGFLOW_POST_TIMEOUT` | 600 | 秒 |
