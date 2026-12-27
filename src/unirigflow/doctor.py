@@ -18,6 +18,7 @@ from .backends import blender as blender_backend
 from .backends import unirig
 from .config import Settings, settings_from_env
 from .errors import ToolError
+from .maintenance import dir_stats
 from .safety import run_process
 
 
@@ -92,6 +93,24 @@ def collect(settings: Settings) -> dict[str, Any]:
             + "）：运行 .venv/bin/python scripts/fetch_weights.py --yes"
         )
 
+    log_count, log_bytes = dir_stats(settings.logs_dir, "rig-*.log")
+    job_count, _job_bytes = dir_stats(settings.jobs_dir, "*.json")
+    retention = {
+        "logs": {
+            "dir": str(settings.logs_dir),
+            "files": log_count,
+            "bytes": log_bytes,
+            "max_files": settings.log_max_files,
+            "max_age_days": settings.log_max_age_days,
+        },
+        "jobs": {
+            "dir": str(settings.jobs_dir),
+            "files": job_count,
+            "max_files": settings.job_max_files,
+            "max_age_days": settings.job_max_age_days,
+        },
+    }
+
     return {
         "version": __version__,
         "python": sys.version.split()[0],
@@ -111,6 +130,7 @@ def collect(settings: Settings) -> dict[str, Any]:
             "postprocess_rig": blender["path"] is not None and bool(blender["script_exists"]),
             "rig_character": unirig_ready and bool(gpu_runtime["available"]),
         },
+        "retention": retention,
         "warnings": warnings,
     }
 
@@ -121,6 +141,9 @@ def render_text(info: dict[str, Any]) -> str:
         u["python_exists"] and u["repo_exists"] and u.get("commit_ok", False) and u.get("weights_present", False)
     )
     weights_text = "present" if u.get("weights_present") else f"missing {len(u.get('weights_missing', []))}"
+    ret = info.get("retention", {})
+    logs = ret.get("logs", {})
+    jobs = ret.get("jobs", {})
     lines = [
         f"UniRigFlow {info['version']}  ·  Python {info['python']}  ·  {info['platform']}",
         f"  workspace : {info['workspace']['path']} ({'ok' if info['workspace']['ok'] else 'NOT WRITABLE'})",
@@ -132,6 +155,15 @@ def render_text(info: dict[str, Any]) -> str:
         f"  weights   : {weights_text}  ({u.get('weights_dir', '')})",
         "  tools     : " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in info["modes"].items()),
     ]
+    if logs:
+        lines.append(
+            f"  logs      : {logs['files']} files ({logs['bytes'] / 1024:.1f} KB)  "
+            f"[keep {logs['max_files']} / {logs['max_age_days']:g}d]"
+        )
+    if jobs:
+        lines.append(
+            f"  jobs      : {jobs['files']} records  [keep {jobs['max_files']} / {jobs['max_age_days']:g}d]"
+        )
     if info["warnings"]:
         lines.append("")
         lines.extend(f"  ! {w}" for w in info["warnings"])

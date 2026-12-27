@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from .maintenance import prune_files, prune_logs
 
 
 def _env_float(name: str, default: float) -> float:
@@ -66,6 +68,10 @@ class Settings:
     post_timeout: float
     inspect_timeout: float
     max_input_bytes: int
+    log_max_files: int = field(default=50)
+    log_max_age_days: float = field(default=14.0)
+    job_max_files: int = field(default=200)
+    job_max_age_days: float = field(default=14.0)
 
     @property
     def out_dir(self) -> Path:
@@ -105,9 +111,20 @@ def settings_from_env() -> Settings:
         post_timeout=_env_float("UNIRIGFLOW_POST_TIMEOUT", 600.0),
         inspect_timeout=_env_float("UNIRIGFLOW_INSPECT_TIMEOUT", 120.0),
         max_input_bytes=int(_env_float("UNIRIGFLOW_MAX_INPUT_MB", 200.0) * 1024 * 1024),
+        log_max_files=_env_int("UNIRIGFLOW_LOG_MAX_FILES", 50),
+        log_max_age_days=_env_float("UNIRIGFLOW_LOG_MAX_AGE_DAYS", 14.0),
+        job_max_files=_env_int("UNIRIGFLOW_JOB_MAX_FILES", 200),
+        job_max_age_days=_env_float("UNIRIGFLOW_JOB_MAX_AGE_DAYS", 14.0),
     )
 
 
 def ensure_dirs(settings: Settings) -> None:
     for path in (settings.workspace, settings.out_dir, settings.data_dir, settings.jobs_dir, settings.logs_dir):
         path.mkdir(parents=True, exist_ok=True)
+    prune_logs(settings)
+    prune_files(
+        settings.jobs_dir,
+        patterns=("*.json",),
+        max_files=settings.job_max_files,
+        max_age_days=settings.job_max_age_days,
+    )

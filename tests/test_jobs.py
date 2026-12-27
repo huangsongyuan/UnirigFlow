@@ -91,6 +91,28 @@ def test_cancel_running_job_sets_event(ctx):
     assert final["error"]["code"] == "CANCELLED"
 
 
+def test_progress_updates_job_record_and_listener(ctx):
+    seen = []
+    mid = {}
+
+    def job(handle):
+        handle.report_progress(0.4, "working")
+        mid["progress"] = ctx.jobs.get(handle.id)["progress"]
+        handle.report_progress(1.0, "done")
+        return {"ok": True}
+
+    def listener(job_id, fraction, message):
+        seen.append((job_id, fraction, message))
+        raise RuntimeError("listener failure must not break the job")
+
+    assert ctx.jobs.run_now("progress", {}, job, on_progress=listener) == {"ok": True}
+    assert mid["progress"] == {"fraction": 0.4, "message": "working"}
+    assert [(f, m) for _, f, m in seen] == [(0.4, "working"), (1.0, "done")]
+    final = ctx.jobs.store.list_recent()[0]
+    assert final["status"] == "succeeded"
+    assert final["progress"] is None
+
+
 def test_unknown_and_malicious_job_ids(ctx):
     for bad in ("deadbeefcafe", "../../etc/passwd", "", "xyz"):
         with pytest.raises(ToolError) as exc:

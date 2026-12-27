@@ -17,4 +17,11 @@ class AppContext:
     def from_env(cls) -> AppContext:
         settings = settings_from_env()
         ensure_dirs(settings)
-        return cls(settings=settings, jobs=JobManager(settings.jobs_dir))
+        return cls(
+            settings=settings,
+            jobs=JobManager(
+                settings.jobs_dir,
+                max_job_files=settings.job_max_files,
+                max_job_age_days=settings.job_max_age_days,
+            ),
+        )

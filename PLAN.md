@@ -34,10 +34,12 @@ unirigflow/
 │   ├── doctor.py              # 薄封装，转调 unirigflow.doctor
 │   └── smoke.sh               # 冒烟脚本
 ├── src/unirigflow/
-│   ├── server.py              # FastMCP 入口（轻量）
+│   ├── server.py              # FastMCP 入口（轻量，MCP progress 桥接）
 │   ├── config.py              # 环境变量与默认值
-│   ├── safety.py              # 路径白名单、子进程封装
-│   ├── jobs.py                # job 存储 + GPU 锁
+│   ├── safety.py              # 路径白名单、子进程封装（超时/取消/心跳）
+│   ├── jobs.py                # job 存储、progress、GPU 锁使用约定
+│   ├── maintenance.py         # 日志与 job 记录轮转
+│   ├── doctor.py              # 环境体检（含日志/job 保留状态）
 │   ├── tools/rig.py           # rig_character
 │   ├── tools/postprocess.py   # postprocess_rig
 │   ├── tools/inspect.py       # inspect_rig
@@ -49,6 +51,7 @@ unirigflow/
 │   └── claude_desktop_config.json.example
 ├── tests/                     # 单元测试（无 GPU）；gpu/blender 标记的集成测试
 ├── docs/install-matrix.md
+├── docs/wsl.md                # WSL2 + NVIDIA 指南与 Windows 客户端接入
 └── workspace/                 # gitignore，仅 .gitkeep
 ```
 
@@ -82,7 +85,7 @@ unirigflow/
 
 - **M0 骨架（无 GPU 可验证）✅ 完成**：仓库骨架、LICENSE/THIRD_PARTY_NOTICES、README 声明、config 示例、`safety.py`+`config.py`+`jobs.py` 与单元测试、Server 能启动并在后端缺失时给出清晰错误、ruff CI。
 - **M1 首个可用版本（实现完成；真实 NVIDIA GPU 端到端实测待补）**（交接清单见 docs/m1-todo.md）：固定 UniRig commit / HF revision 与权重 sha256、`scripts/fetch_weights.py`、`install.sh` 的 UniRig 独立 venv 与 CUDA 依赖矩阵、固定 commit 源码 checkout、5 阶段 `rig_character`、示例模型 `scripts/make_sample.py`、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试与文档均已实现；验收标准为在 Linux/WSL2 + NVIDIA 端到端跑通 `install.sh → fetch_weights → rig_character → postprocess_rig → GLB`，并把实测组合回填 `docs/install-matrix.md`（当前开发机为 Windows 原生，无可用 CUDA，尚未实测）。
-- **M2 健壮性**：job 模式 + progress、GPU 锁、超时/取消、`doctor.py`、WSL 指南、DSH / Claude Desktop 配置实测、日志轮转。
+- **M2 健壮性（无 GPU 可验证项已完成并测试；WSL 实机 / 真实 GPU 复核随 M1 待补）**：job 模式 + progress（同步调用 MCP progress 通知，job 记录保存 progress）、GPU 串行锁（`heavy.lock`）、超时/取消、`doctor.py`（新增日志/job 保留状态）、WSL 指南（`docs/wsl.md`）、DSH / Claude Desktop 配置片段用真实 stdio 子进程测试、日志与 job 记录轮转（数量 + 天数上限）。
 - **M3 分发与社区**：PyPI 发布（`uvx unirigflow-mcp`）、`install.ps1` 的 WSL 引导、GitHub Release（不含权重与 Blender）、CONTRIBUTING、issue 模板、macOS postprocess-only 路径、可选薄插件 manifest（仅指向仓库）。
 - **明确不做**：原生 Windows CUDA、FBX 专属优化、自动 LOD、Godot 工程导入测试。
 
@@ -108,6 +111,8 @@ unirigflow/
 | `UNIRIGFLOW_BLENDER` | 自动探测 | blender 可执行文件 |
 | `UNIRIGFLOW_DATA_DIR` | `~/.local/share/unirigflow` | venv、权重、日志、job 状态 |
 | `UNIRIGFLOW_RIG_TIMEOUT` | 1800 | 秒（覆盖 UniRig 全部 5 阶段） |
+| `UNIRIGFLOW_LOG_MAX_FILES` / `UNIRIGFLOW_LOG_MAX_AGE_DAYS` | 50 / 14 | rig 日志保留数量 / 天数 |
+| `UNIRIGFLOW_JOB_MAX_FILES` / `UNIRIGFLOW_JOB_MAX_AGE_DAYS` | 200 / 14 | job 记录保留数量 / 天数 |
 | `UNIRIGFLOW_POST_TIMEOUT` | 600 | 秒 |
 | `UNIRIGFLOW_INSPECT_TIMEOUT` | 120 | 秒 |
 | `UNIRIGFLOW_SKIN_BACKEND` | `pyrender` | 蒙皮体素化后端：`pyrender` 或 `open3d` |

@@ -4,7 +4,7 @@
 
 把 **UniRig 自动绑定** 和 **Blender 绑定后处理** 串成一条 stdio MCP 流水线：任何支持 MCP 的客户端（Claude Desktop、Happen、DeepSeek Harness 等）挂载后，都能让 Agent 调用 `rig_character` → `postprocess_rig` → 得到 Godot 可用的 GLB。
 
-## 当前状态：M1 已实现（真实 GPU 实测待补）
+## 当前状态：M2 健壮性已实现（真实 GPU 端到端实测待补）
 
 - ✅ 轻量 MCP Server（fastmcp，stdio），工具：`rig_character` / `postprocess_rig` / `inspect_rig` / `get_job` / `list_jobs` / `cancel_job`
 - ✅ workspace 路径白名单（含 symlink 逃逸防护）、输出名清理、子进程封装（无 shell、最小 env、超时、取消、进程组强杀、日志截断）
@@ -17,19 +17,24 @@
   - `install.sh`：UniRig 独立 venv（Python 3.11 + 按驱动 CUDA 选择的 torch/spconv/PyG 矩阵）、固定 commit 源码 checkout、可选 `--with-flash-attn`（默认不装，失败不致命）、`--with-weights`
   - `rig_character`：真实 5 阶段 UniRig 推理（extract → 骨架预测 → extract → 蒙皮预测 → merge），临时文件 + 原子替换输出 `workspace/out/<name>_rigged.glb`，附日志、超时/取消与失败提示
   - `scripts/make_sample.py` 示例模型生成器、`scripts/smoke.sh` 端到端冒烟、`@pytest.mark.gpu` 集成测试（默认跳过）
-- ⏳ **待真实 GPU 验证**：当前开发机为 Windows 原生（无可用 CUDA），未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
+- ✅ M2 健壮性：
+  - MCP progress 通知：`rig_character` / `postprocess_rig` 同步调用时，在阶段切换、进程心跳与完成时发送 progress（客户端带 progress token 时生效）；`job=true` 时 progress 持久化在 job 记录里，用 `get_job` 查看
+  - GPU 串行锁：所有 `rig_character` / `postprocess_rig` 先获取 `<data_dir>/locks/heavy.lock`（跨进程），等待时响应取消；超时由 `UNIRIGFLOW_RIG_TIMEOUT` / `UNIRIGFLOW_POST_TIMEOUT` 控制
+  - 日志与 job 轮转：自动清理超过保留数量/天数的 rig 日志与 job 记录（默认 50 个 / 200 条、14 天，可配置）；`doctor` 输出当前数量与保留策略
+  - 客户端接入配置（`config/claude_desktop_config.json.example` 的 command/args、`config/dsh_patch.yml`）已用真实 stdio 子进程测试；WSL2 + NVIDIA 完整流程见 [docs/wsl.md](docs/wsl.md)
+- ⏳ **待真实 GPU 验证**：开发机为 macOS（无 NVIDIA GPU）；未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
 - macOS / 无 GPU：Server、inspect 与 Blender 后处理可用；`rig_character` 返回 `GPU_UNAVAILABLE`
 
-规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)。
+规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)，WSL2 指南见 [docs/wsl.md](docs/wsl.md)。
 
 ## 工具
 
 | 工具 | 作用 | 状态 |
 |---|---|---|
-| `rig_character(model_path, output_name?, seed?, job?)` | 调用 UniRig 推理，输出 `workspace/out/<name>_rigged.glb` | M1 已实现（需 Linux/WSL2 + NVIDIA + 已安装后端与权重） |
-| `postprocess_rig(rigged_path, output_name?, options?)` | `blender --background --python fix_rig.py`，输出 `workspace/out/<name>_godot.glb` + 报告 | 可用（需本机 Blender） |
+| `rig_character(model_path, output_name?, seed?, job?)` | 调用 UniRig 推理，输出 `workspace/out/<name>_rigged.glb`；同步调用发送 MCP progress，`job=true` 立即返回 `job_id` | M1 已实现（需 Linux/WSL2 + NVIDIA + 已安装后端与权重） |
+| `postprocess_rig(rigged_path, output_name?, options?)` | `blender --background --python fix_rig.py`，输出 `workspace/out/<name>_godot.glb` + 报告；同步调用发送 MCP progress | 可用（需本机 Blender） |
 | `inspect_rig(glb_path)` | 只读检查：骨骼数、root 骨、最大权重影响、未加权顶点、问题列表 | 可用 |
-| `get_job(job_id)` / `cancel_job(job_id)` | 长任务状态 / 取消 | 可用 |
+| `get_job(job_id)` / `list_jobs(limit?)` / `cancel_job(job_id)` | 长任务状态（含 progress）/ 最近任务 / 取消 | 可用 |
 
 所有路径都必须在 `UNIRIGFLOW_WORKSPACE`（默认 `<repo>/workspace`）内，且输入扩展名限定为 `.glb/.gltf/.obj/.fbx`。
 
@@ -37,7 +42,7 @@
 
 ### Linux / WSL2 + NVIDIA GPU（完整流水线）
 
-要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。
+要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。Windows 用户请先看 [docs/wsl.md](docs/wsl.md)。
 
 ```bash
 ./install.sh --with-weights --yes   # Server venv + UniRig 独立 venv + 固定 commit 源码 + 权重（约 5.5 GiB）
@@ -83,6 +88,8 @@ UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration
 
 - DeepSeek Harness：见 `config/dsh_patch.yml`
 - Claude Desktop：见 `config/claude_desktop_config.json.example`
+- WSL2（Windows 客户端连 WSL 内 Server）：见 `docs/wsl.md`
+- 上述客户端片段的 `command/args/env` 已通过真实 stdio 子进程测试（`tests/test_client_configs.py`）
 - 用 `uvx --from . unirigflow-mcp` 或安装后的 `unirigflow-mcp` 命令同样可用。
 
 ## 环境变量
@@ -99,6 +106,10 @@ UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration
 | `UNIRIGFLOW_MAX_INPUT_MB` | `200` | 输入文件大小上限 |
 | `UNIRIGFLOW_SKIN_BACKEND` | `pyrender` | 蒙皮体素化后端：`pyrender` 或 `open3d` |
 | `HF_ENDPOINT` | `https://huggingface.co` | 仅 `fetch_weights.py` 下载端点（如 `https://hf-mirror.com`） |
+| `UNIRIGFLOW_LOG_MAX_FILES` | `50` | 保留的 UniRig 日志文件数上限（超出删除最旧的） |
+| `UNIRIGFLOW_LOG_MAX_AGE_DAYS` | `14` | UniRig 日志最长保留天数 |
+| `UNIRIGFLOW_JOB_MAX_FILES` | `200` | 保留的 job 记录数上限 |
+| `UNIRIGFLOW_JOB_MAX_AGE_DAYS` | `14` | job 记录最长保留天数 |
 | `UNIRIGFLOW_RUN_GPU_TESTS` | 未设置 | 设为 `1` 才运行 `@pytest.mark.gpu` 测试 |
 | `SMOKE_ALLOW_SKIP` | `0` | 设为 `1` 时 `smoke.sh` 在后端未就绪时只跑 doctor 并成功退出 |
 

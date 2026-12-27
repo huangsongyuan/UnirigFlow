@@ -6,10 +6,13 @@ Transport is always stdio: the MCP client spawns this process.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import sys
+from collections.abc import Callable
 from typing import Any
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 
 from .context import AppContext
 from .tools import inspect as inspect_tool
@@ -22,9 +25,30 @@ Typical order for a full pipeline:
 2. postprocess_rig(rigged_path) -> adds a single 'root' bone, normalises bone names and weights, exports workspace/out/<name>_godot.glb
 3. inspect_rig(glb_path) -> read-only health report (bone count, root bones, influences, unweighted vertices)
 All paths are relative to the workspace root unless absolute, and must stay inside the workspace.
-Long rigging runs: pass job=true, then poll get_job(job_id); cancel with cancel_job(job_id).
+Long running calls send MCP progress notifications when the client provides a progress token.
+For clients with short tool timeouts, pass job=true, then poll get_job(job_id) (progress is stored on the job record); cancel with cancel_job(job_id).
 Errors carry a code (INPUT_INVALID, PATH_DENIED, BACKEND_MISSING, GPU_UNAVAILABLE, TIMEOUT, PROCESS_FAILED, CANCELLED, NOT_FOUND).
 """
+
+
+def _mcp_progress_listener(mcp_ctx: Context | None) -> Callable[[str, float, str], None] | None:
+    """Bridge worker-thread progress callbacks to MCP progress notifications."""
+    if mcp_ctx is None:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+    def listener(_job_id: str, fraction: float, message: str) -> None:
+        async def _send() -> None:
+            with contextlib.suppress(Exception):
+                await mcp_ctx.report_progress(fraction * 100.0, 100.0, message or None)
+
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_send()))
+
+    return listener
 
 
 def create_server(ctx: AppContext | None = None) -> FastMCP:
@@ -39,14 +63,29 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
             "with short timeouts); poll get_job(job_id)."
         ),
     )
-    def rig_character(model_path: str, output_name: str | None = None, seed: int = 0, job: bool = False) -> dict[str, Any]:
+    async def rig_character(
+        model_path: str,
+        output_name: str | None = None,
+        seed: int = 0,
+        job: bool = False,
+        *,
+        mcp_ctx: Context,
+    ) -> dict[str, Any]:
         params = rig_tool.make_params(model_path, output_name, seed)
         rig_tool.validate_rig(ctx, params)  # fail fast before queueing
         job_params = params.model_dump()
-        runner = lambda handle: rig_tool.run_rig(ctx, params, cancel_event=handle.cancel_event)  # noqa: E731
+        runner = lambda handle: rig_tool.run_rig(  # noqa: E731
+            ctx, params, cancel_event=handle.cancel_event, progress=handle.report_progress
+        )
         if job:
             return ctx.jobs.submit("rig_character", job_params, runner)
-        return ctx.jobs.run_now("rig_character", job_params, runner)
+        return await asyncio.to_thread(
+            ctx.jobs.run_now,
+            "rig_character",
+            job_params,
+            runner,
+            on_progress=_mcp_progress_listener(mcp_ctx),
+        )
 
     @mcp.tool(
         name="postprocess_rig",
@@ -57,13 +96,24 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
             "max_influences=1..8, weight_threshold=0..0.5}."
         ),
     )
-    def postprocess_rig(rigged_path: str, output_name: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def postprocess_rig(
+        rigged_path: str,
+        output_name: str | None = None,
+        options: dict[str, Any] | None = None,
+        *,
+        mcp_ctx: Context,
+    ) -> dict[str, Any]:
         params = postprocess_tool.make_params(rigged_path, output_name, options)
         postprocess_tool.validate_postprocess(ctx, params)  # fail fast before doing any work
-        return ctx.jobs.run_now(
+        runner = lambda handle: postprocess_tool.run_postprocess(  # noqa: E731
+            ctx, params, cancel_event=handle.cancel_event, progress=handle.report_progress
+        )
+        return await asyncio.to_thread(
+            ctx.jobs.run_now,
             "postprocess_rig",
             params.model_dump(),
-            lambda handle: postprocess_tool.run_postprocess(ctx, params, cancel_event=handle.cancel_event),
+            runner,
+            on_progress=_mcp_progress_listener(mcp_ctx),
         )
 
     @mcp.tool(

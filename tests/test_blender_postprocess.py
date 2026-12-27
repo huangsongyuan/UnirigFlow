@@ -75,7 +75,13 @@ def test_postprocess_end_to_end_with_real_blender(ctx, blender):
     assert before["bone_count"] == 3
 
     params = postprocess_tool.make_params("sample.glb", None, None)
-    result = postprocess_tool.run_postprocess(ctx, params)
+    events = []
+    result = postprocess_tool.run_postprocess(ctx, params, progress=lambda f, m: events.append((f, m)))
+
+    fractions = [f for f, _ in events]
+    assert fractions == sorted(fractions)
+    assert fractions[0] == 0.0 and fractions[-1] == 1.0
+    assert any("Blender" in (m or "") for _, m in events)
 
     out = ctx.settings.out_dir / "sample_godot.glb"
     assert result["ok"] is True

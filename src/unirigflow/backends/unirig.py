@@ -16,12 +16,14 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..config import Settings
 from ..errors import ToolError
+from ..maintenance import prune_files
 from ..safety import minimal_env, run_process, tail_text
 from ..weights import (
     HUGGINGFACE_REPO,
@@ -395,9 +397,19 @@ def run_rig(
     output_tmp: Path,
     seed: int = 0,
     cancel_event: threading.Event | None = None,
+    progress: Callable[[float, str], None] | None = None,
 ) -> dict[str, Any]:
-    """Run the five pinned UniRig stages. Writes the merged GLB to `output_tmp`."""
+    """Run the five pinned UniRig stages. Writes the merged GLB to `output_tmp`.
+
+    *progress(fraction, message)* is called from this thread as stages start, finish and
+    tick (heartbeat) while a stage is running.
+    """
     ensure_ready(settings)
+
+    def emit(fraction: float, message: str) -> None:
+        if progress is not None:
+            with contextlib.suppress(Exception):
+                progress(max(0.0, min(1.0, fraction)), message)
     started = time.monotonic()
     run_id = uuid.uuid4().hex[:12]
     timestamp = time.strftime("%Y_%m_%d_%H_%M_%S") + "_" + run_id
@@ -441,7 +453,11 @@ def run_rig(
             path.write_text(content, encoding="utf-8")
 
         deadline = started + settings.rig_timeout
-        for stage in plan.stages:
+        total_stages = max(1, len(plan.stages))
+        emit(0.05, f"UniRig 准备完成（{total_stages} 阶段）")
+        for index, stage in enumerate(plan.stages):
+            stage_base = 0.05 + 0.9 * index / total_stages
+            emit(stage_base, f"UniRig 阶段 {index + 1}/{total_stages}: {stage.name}")
             if cancel_event is not None and cancel_event.is_set():
                 raise ToolError("CANCELLED", "任务已取消", extra={"stage": stage.name, "log_path": str(log_path)})
             remaining = deadline - time.monotonic()
@@ -457,6 +473,13 @@ def run_rig(
             log_parts.append(f"$ {' '.join(stage.argv)}")
             _write_log(log_path, log_parts)
             try:
+                def on_tick(elapsed: float, _idx: int = index, _name: str = stage.name, _base: float = stage_base) -> None:
+                    within = min(0.5, elapsed / 120.0)
+                    emit(
+                        _base + 0.9 * within / total_stages,
+                        f"UniRig 阶段 {_idx + 1}/{total_stages} {_name} 运行中（{elapsed:.0f}s）",
+                    )
+
                 completed = run_process(
                     stage.argv,
                     timeout=remaining,
@@ -464,6 +487,7 @@ def run_rig(
                     env=env,
                     cancel_event=cancel_event,
                     log_limit=8000,
+                    on_tick=on_tick if progress is not None else None,
                 )
             except ToolError as exc:
                 if exc.log_tail:
@@ -524,9 +548,14 @@ def run_rig(
                         log_tail=tail_text(combined, 8000),
                         extra={"stage": stage.name, "log_path": str(log_path)},
                     )
+            emit(
+                0.05 + 0.9 * (index + 1) / total_stages,
+                f"UniRig 阶段 {index + 1}/{total_stages} 完成: {stage.name}",
+            )
         duration = round(time.monotonic() - started, 2)
         log_parts.append(f"[unirigflow] done in {duration}s")
         _write_log(log_path, log_parts)
+        emit(0.96, "UniRig 推理完成，写入输出")
         full_log = "\n".join(log_parts)
         return {
             "log_tail": tail_text(full_log, 4000),
@@ -541,3 +570,10 @@ def run_rig(
         with contextlib.suppress(OSError):
             scratch_root.rmdir()
         _write_log(log_path, log_parts)
+        prune_files(
+            settings.logs_dir,
+            patterns=("rig-*.log",),
+            max_files=settings.log_max_files,
+            max_age_days=settings.log_max_age_days,
+            keep=(log_path,),
+        )

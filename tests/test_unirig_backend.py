@@ -410,7 +410,7 @@ def test_run_rig_executes_stages_with_offline_env_and_cleans_scratch(ctx, monkey
     calls: list[dict] = []
     scratch_checks: dict = {}
 
-    def fake_run(argv, *, timeout, cwd=None, env=None, cancel_event=None, log_limit=4000):
+    def fake_run(argv, *, timeout, cwd=None, env=None, cancel_event=None, log_limit=4000, on_tick=None):
         calls.append({"argv": argv, "timeout": timeout, "cwd": cwd, "env": env})
         if not scratch_checks:
             run_dir = Path(cwd) / ".unirigflow"
@@ -697,7 +697,7 @@ def test_run_rig_tool_writes_atomically_and_cleans_tmp(ctx, monkeypatch):
 
     monkeypatch.setattr(unirig, "ensure_ready", lambda _settings: None)
 
-    def fake_backend(settings_arg, *, input_model, output_tmp, seed, cancel_event=None):
+    def fake_backend(settings_arg, *, input_model, output_tmp, seed, cancel_event=None, progress=None):
         seen.update(input_model=input_model, output_tmp=output_tmp, seed=seed, cancel_event=cancel_event)
         Path(output_tmp).parent.mkdir(parents=True, exist_ok=True)
         Path(output_tmp).write_bytes(b"rigged-bytes")

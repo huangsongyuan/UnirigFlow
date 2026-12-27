@@ -98,6 +98,46 @@ def test_rig_character_validates_input_before_backend(ctx):
     assert "PATH_DENIED" in text
 
 
+def test_rig_character_sends_mcp_progress(ctx, monkeypatch):
+    from pathlib import Path
+
+    from unirigflow.backends import unirig
+
+    monkeypatch.setattr(unirig, "ensure_ready", lambda _settings: None)
+
+    def fake_run(settings, *, input_model, output_tmp, seed=0, cancel_event=None, progress=None):
+        assert progress is not None
+        progress(0.25, "stage 1")
+        progress(0.75, "stage 2")
+        Path(output_tmp).write_bytes(b"rigged")
+        return {"duration_s": 0.1, "warnings": [], "log_path": "x", "log_tail": ""}
+
+    monkeypatch.setattr(unirig, "run_rig", fake_run)
+    (ctx.settings.workspace / "hero.glb").write_bytes(b"glTF")
+    events = []
+
+    async def progress_handler(progress, total, message):
+        events.append((progress, total, message))
+
+    async def _run():
+        async with Client(create_server(ctx)) as client:
+            return await client.call_tool(
+                "rig_character",
+                {"model_path": "hero.glb"},
+                progress_handler=progress_handler,
+                raise_on_error=False,
+            )
+
+    result = asyncio.run(_run())
+    data, text, is_error = _extract(result)
+    assert not is_error, text
+    assert data is not None and data["ok"] is True
+    values = [e[0] for e in events]
+    assert values and values == sorted(values)
+    assert values[0] == 0.0 and values[-1] == 100.0
+    assert any("stage 1" in (e[2] or "") for e in events)
+
+
 def test_postprocess_reports_missing_blender(ctx, tmp_path):
     from conftest import make_settings
     from unirigflow.context import AppContext

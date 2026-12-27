@@ -9,6 +9,7 @@ Every tool call becomes a job record (JSON on disk under <data_dir>/jobs).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ToolError
+from .maintenance import prune_files
 
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
@@ -34,15 +36,34 @@ def _now() -> str:
 class JobHandle:
     id: str
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    _progress: Callable[[float, str], None] | None = field(default=None, repr=False)
+
+    def report_progress(self, fraction: float, message: str = "") -> None:
+        """Record progress on the job record and notify any attached listener."""
+        if self._progress is not None:
+            self._progress(fraction, message)
 
 
 class JobStore:
     """One JSON file per job; writes are atomic so a crash cannot leave half a file."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, max_files: int | None = None, max_age_days: float | None = None) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self.max_files = max_files
+        self.max_age_days = max_age_days
         self._lock = threading.RLock()
+        self.prune()
+
+    def prune(self, *, keep: tuple[str, ...] = ()) -> int:
+        """Delete old job records beyond the configured retention limits."""
+        return prune_files(
+            self.root,
+            patterns=("*.json",),
+            max_files=self.max_files,
+            max_age_days=self.max_age_days,
+            keep=[self._path(job_id) for job_id in keep if _JOB_ID_RE.match(job_id)],
+        )
 
     def _path(self, job_id: str) -> Path:
         if not _JOB_ID_RE.match(job_id or ""):
@@ -74,8 +95,15 @@ class JobStore:
 
 
 class JobManager:
-    def __init__(self, root: Path, max_workers: int = 1) -> None:
-        self.store = JobStore(root)
+    def __init__(
+        self,
+        root: Path,
+        max_workers: int = 1,
+        *,
+        max_job_files: int | None = 200,
+        max_job_age_days: float | None = 14.0,
+    ) -> None:
+        self.store = JobStore(root, max_files=max_job_files, max_age_days=max_job_age_days)
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="unirigflow-job")
         self._lock = threading.RLock()
         self._events: dict[str, threading.Event] = {}
@@ -83,6 +111,10 @@ class JobManager:
 
     # -- creation ---------------------------------------------------------
     def _create(self, tool: str, params: dict[str, Any]) -> dict[str, Any]:
+        # Keep the store bounded while the server stays up, but never drop a job this process still tracks.
+        with self._lock:
+            active = tuple(self._events.keys())
+        self.store.prune(keep=active)
         job = {
             "id": uuid.uuid4().hex[:12],
             "tool": tool,
@@ -98,30 +130,51 @@ class JobManager:
         self.store.write(job)
         return job
 
-    def submit(self, tool: str, params: dict[str, Any], fn: Callable[[JobHandle], dict[str, Any]]) -> dict[str, Any]:
+    def submit(
+        self,
+        tool: str,
+        params: dict[str, Any],
+        fn: Callable[[JobHandle], dict[str, Any]],
+        *,
+        on_progress: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, Any]:
         job = self._create(tool, params)
         handle = JobHandle(job["id"], threading.Event())
         with self._lock:
             self._events[handle.id] = handle.cancel_event
-            future = self._pool.submit(self._execute, handle, fn, False)
+            future = self._pool.submit(self._execute, handle, fn, False, on_progress)
             self._futures[handle.id] = future
             future.add_done_callback(lambda _f, jid=handle.id: self._cleanup(jid))
         return {"ok": True, "job_id": handle.id, "status": "queued", "poll_with": "get_job"}
 
-    def run_now(self, tool: str, params: dict[str, Any], fn: Callable[[JobHandle], dict[str, Any]]) -> dict[str, Any]:
+    def run_now(
+        self,
+        tool: str,
+        params: dict[str, Any],
+        fn: Callable[[JobHandle], dict[str, Any]],
+        *,
+        on_progress: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, Any]:
         job = self._create(tool, params)
         handle = JobHandle(job["id"], threading.Event())
         with self._lock:
             self._events[handle.id] = handle.cancel_event
         try:
-            result = self._execute(handle, fn, True)
+            result = self._execute(handle, fn, True, on_progress)
         finally:
             self._cleanup(handle.id)
         assert result is not None
         return result
 
     # -- execution --------------------------------------------------------
-    def _execute(self, handle: JobHandle, fn: Callable[[JobHandle], dict[str, Any]], raise_errors: bool) -> dict[str, Any] | None:
+    def _execute(
+        self,
+        handle: JobHandle,
+        fn: Callable[[JobHandle], dict[str, Any]],
+        raise_errors: bool,
+        on_progress: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, Any] | None:
+        handle._progress = lambda fraction, message="": self._record_progress(handle.id, fraction, message, on_progress)
         job = self.store.read(handle.id)
         if handle.cancel_event.is_set():
             self._finish(handle.id, status="cancelled")
@@ -165,6 +218,16 @@ class JobManager:
             self._futures.pop(job_id, None)
 
     # -- query / control --------------------------------------------------
+    def _record_progress(
+        self, job_id: str, fraction: float, message: str, listener: Callable[[str, float, str], None] | None
+    ) -> None:
+        fraction = max(0.0, min(1.0, float(fraction)))
+        self.set_progress(job_id, fraction, message)
+        if listener is not None:
+            # Progress is advisory: a failing listener must never fail the job.
+            with contextlib.suppress(Exception):
+                listener(job_id, fraction, message)
+
     def set_progress(self, job_id: str, fraction: float, message: str = "") -> None:
         try:
             job = self.store.read(job_id)

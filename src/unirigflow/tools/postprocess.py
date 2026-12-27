@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -60,13 +61,21 @@ def run_postprocess(
     params: PostprocessParams,
     *,
     cancel_event: threading.Event | None = None,
+    progress: Callable[[float, str], None] | None = None,
 ) -> dict[str, Any]:
     settings = ctx.settings
+
+    def emit(fraction: float, message: str) -> None:
+        if progress is not None:
+            with contextlib.suppress(Exception):
+                progress(max(0.0, min(1.0, fraction)), message)
+
     src, dst = validate_postprocess(ctx, params)
     tmp_out = dst.with_name(f".tmp-{uuid.uuid4().hex[:8]}.glb")
     tmp_report = dst.with_name(f".tmp-{uuid.uuid4().hex[:8]}.report.json")
     started = time.monotonic()
     try:
+        emit(0.0, "等待 GPU 锁（heavy.lock）")
         with FileLock(settings.data_dir / "locks" / "heavy.lock", cancel_event=cancel_event):
             log, report = blender_backend.run_fix_rig(
                 settings,
@@ -75,6 +84,7 @@ def run_postprocess(
                 report_path=tmp_report,
                 options=params.options.model_dump(),
                 cancel_event=cancel_event,
+                progress=progress,
             )
         atomic_replace(tmp_out, dst)
         report_doc = {
@@ -87,6 +97,7 @@ def run_postprocess(
         }
         report_dst = dst.with_name(f"{dst.stem}_report.json")
         report_dst.write_text(json.dumps(report_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        emit(1.0, f"完成: {dst.name}")
     finally:
         for tmp in (tmp_out, tmp_report):
             with contextlib.suppress(OSError):

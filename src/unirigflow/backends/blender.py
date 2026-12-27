@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +39,17 @@ def run_fix_rig(
     report_path: Path,
     options: dict[str, Any],
     cancel_event: threading.Event | None = None,
+    progress: Callable[[float, str], None] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Invoke Blender headless. Returns (log_tail, report)."""
     blender = ensure_ready(settings)
+
+    def emit(fraction: float, message: str) -> None:
+        if progress is not None:
+            with contextlib.suppress(Exception):
+                progress(max(0.0, min(1.0, fraction)), message)
+
+    emit(0.05, "Blender 后处理中")
     cmd = [
         str(blender),
         "--background",
@@ -66,12 +76,22 @@ def run_fix_rig(
         "--weight-threshold",
         str(options["weight_threshold"]),
     ]
-    completed = run_process(
-        cmd,
-        timeout=settings.post_timeout,
-        cwd=settings.workspace,
-        cancel_event=cancel_event,
-    )
+    budget = max(1.0, settings.post_timeout)
+
+    def on_tick(elapsed: float) -> None:
+        emit(0.05 + 0.85 * min(elapsed / budget, 1.0), f"Blender 后处理中（{elapsed:.0f}s）")
+
+    try:
+        completed = run_process(
+            cmd,
+            timeout=settings.post_timeout,
+            cwd=settings.workspace,
+            cancel_event=cancel_event,
+            on_tick=on_tick if progress is not None else None,
+        )
+    except ToolError as exc:
+        emit(0.05, f"Blender 后处理失败: {exc.code}")
+        raise
     log = tail_text((completed.stdout or "") + "\n" + (completed.stderr or ""))
 
     report: dict[str, Any] | None = None
@@ -94,4 +114,5 @@ def run_fix_rig(
         )
     if not output_glb.is_file() or output_glb.stat().st_size == 0:
         raise ToolError("PROCESS_FAILED", "Blender 返回成功但没有生成输出文件", log_tail=log)
+    emit(0.95, "Blender 后处理完成，写入输出")
     return log, report

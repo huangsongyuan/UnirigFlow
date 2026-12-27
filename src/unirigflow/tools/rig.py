@@ -6,6 +6,7 @@ import contextlib
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -52,13 +53,26 @@ def validate_rig(ctx: AppContext, params: RigParams) -> Path:
     return src
 
 
-def run_rig(ctx: AppContext, params: RigParams, *, cancel_event: threading.Event | None = None) -> dict[str, Any]:
+def run_rig(
+    ctx: AppContext,
+    params: RigParams,
+    *,
+    cancel_event: threading.Event | None = None,
+    progress: Callable[[float, str], None] | None = None,
+) -> dict[str, Any]:
     settings = ctx.settings
+
+    def emit(fraction: float, message: str) -> None:
+        if progress is not None:
+            with contextlib.suppress(Exception):
+                progress(max(0.0, min(1.0, fraction)), message)
+
     src = validate_rig(ctx, params)
     dst = _destination(settings, params, src)
     tmp_out = dst.with_name(f".tmp-{uuid.uuid4().hex[:8]}.glb")
     started = time.monotonic()
     try:
+        emit(0.0, "等待 GPU 锁（heavy.lock）")
         with FileLock(settings.data_dir / "locks" / "heavy.lock", cancel_event=cancel_event):
             info = unirig.run_rig(
                 settings,
@@ -66,6 +80,7 @@ def run_rig(ctx: AppContext, params: RigParams, *, cancel_event: threading.Event
                 output_tmp=tmp_out,
                 seed=params.seed,
                 cancel_event=cancel_event,
+                progress=progress,
             )
         if not tmp_out.is_file() or tmp_out.stat().st_size == 0:
             raise ToolError(
@@ -76,6 +91,7 @@ def run_rig(ctx: AppContext, params: RigParams, *, cancel_event: threading.Event
                 extra={"log_path": info.get("log_path")},
             )
         atomic_replace(tmp_out, dst)
+        emit(1.0, f"完成: {dst.name}")
     finally:
         with contextlib.suppress(OSError):
             tmp_out.unlink(missing_ok=True)

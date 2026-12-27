@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .errors import ToolError
@@ -148,8 +149,14 @@ def run_process(
     env: dict[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     log_limit: int = 4000,
+    on_tick: Callable[[float], None] | None = None,
+    tick_interval: float = 1.0,
 ) -> subprocess.CompletedProcess[str]:
-    """Run argv without a shell, honouring timeout and cooperative cancellation."""
+    """Run argv without a shell, honouring timeout and cooperative cancellation.
+
+    *on_tick(elapsed_seconds)* is called from this thread at most once per *tick_interval*
+    while the child is running, so callers can surface heartbeat progress.
+    """
     try:
         proc = subprocess.Popen(
             cmd,
@@ -169,7 +176,9 @@ def run_process(
             hint="检查该程序是否已安装且可执行",
         ) from exc
 
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    last_tick = started
     while True:
         if cancel_event is not None and cancel_event.is_set():
             _kill_tree(proc)
@@ -193,6 +202,12 @@ def run_process(
             out, err = proc.communicate(timeout=min(remaining, 0.5))
             return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
         except subprocess.TimeoutExpired:
+            if on_tick is not None:
+                now = time.monotonic()
+                if now - last_tick >= tick_interval:
+                    last_tick = now
+                    with contextlib.suppress(Exception):
+                        on_tick(now - started)
             continue
 
 
