@@ -24,9 +24,10 @@
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/ruff check .
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest --cov=unirigflow --cov-report=term-missing
 ```
 
+CI 会在 Python 3.11 / 3.12 / 3.13 上运行测试矩阵并在 3.12 上传覆盖率报告。
 - 单元测试默认不依赖 GPU / Blender。
 - 有 Blender 4.2+ 时会自动运行 `@pytest.mark.blender` 用例；没有时自动跳过。
 - GPU 集成测试默认跳过：`UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration.py -m gpu -s`（需要 Linux/WSL2 + NVIDIA + 已安装后端与权重）。

@@ -112,8 +112,11 @@ unirigflow/
 
 ## 7. 测试与 CI
 
-- CI（ubuntu，无 GPU）：ruff + pytest 单元测试（safety/jobs/config/输出解析）；`uv build` 构建 sdist/wheel +
-  `scripts/check_dist.py` 内容校验 + 干净 venv 安装 wheel + `scripts/verify_install.py` 启动真实 stdio 子进程。
+- CI（ubuntu，无 GPU）：Python 3.11 / 3.12 / 3.13 测试矩阵（`pytest-cov` 分支覆盖率，3.12 跑 ruff 并上传
+  `coverage.xml`）；独立 `package` job 执行 `uv build` 构建 sdist/wheel + `scripts/check_dist.py` 内容校验 +
+  干净 venv 安装 wheel + `scripts/verify_install.py` 启动真实 stdio 子进程。
+- Blender 后处理集成用例（无 Blender 自动跳过）：默认流程、`add_root=always/never`、`rename=keep`、
+  `max_influences`/`weight_threshold` 上限、报告 JSON 持久化、无 armature 导出与无效 GLB 失败清理。
 - CI（windows-latest，无 WSL 依赖）：检查 `install.ps1` UTF-8 BOM，并用 Windows PowerShell 5.1 与 PowerShell 7
   的 AST 解析器验证语法；WSL 实际执行仍待 Windows 实机。
 - 集成测试标记 `@pytest.mark.gpu` / `@pytest.mark.blender`，本地或带 Blender 的容器里手动跑。

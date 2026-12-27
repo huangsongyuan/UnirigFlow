@@ -30,6 +30,9 @@
   logger `unirigflow`）实时推送进度；CUDA 依赖矩阵提取为 `unirigflow.cuda_matrix` 并支持
   `./install.sh --dry-run` 预览；`inspect_rig` 对 .gltf/.fbx/.obj 与伪装后缀的 GLB、Draco/meshopt
   压缩 GLB 给出明确提示/警告（输出新增 `extensions_used` / `compressed` 字段）。
+- CI 测试矩阵覆盖 Python 3.11 / 3.12 / 3.13，加入 `pytest-cov` 分支覆盖率与 `coverage.xml` 上传，
+  打包/干净安装校验拆为独立 `package` job；扩充 Blender 后处理边界用例，并排除 glTF 导入器生成的
+  骨骼自定义形状辅助网格，避免误报未加权顶点。
 
 ### Documentation
 

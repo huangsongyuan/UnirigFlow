@@ -1,4 +1,7 @@
-"""Integration test: real Blender, no GPU. Skipped when Blender is not installed."""
+"""Integration tests: real Blender, no GPU. Skipped when Blender is not installed."""
+
+import json
+from pathlib import Path
 
 import pytest
 
@@ -47,29 +50,64 @@ bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animations=F
 '''
 
 
-@pytest.fixture
-def blender(tmp_path):
+UNRIGGED_SCRIPT = r'''
+import sys
+import bpy
+
+out = sys.argv[sys.argv.index("--") + 1]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1.0)
+bpy.context.active_object.name = "LooseCube"
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_animations=False)
+'''
+
+
+@pytest.fixture(scope="session")
+def blender():
     exe = find_blender(None)
     if exe is None:
         pytest.skip("Blender not installed")
     return exe
 
 
-def _make_sample(blender, target):
-    script = target.parent.parent / "gen_sample.py"
-    script.write_text(GEN_SCRIPT, encoding="utf-8")
+def _run_gen(blender, script: Path, target: Path, timeout: int = 180):
     completed = run_process(
-        [str(blender), "--background", "--factory-startup", "--python-exit-code", "3", "--python", str(script), "--", str(target)],
-        timeout=180,
+        [
+            str(blender),
+            "--background",
+            "--factory-startup",
+            "--python-exit-code",
+            "3",
+            "--python",
+            str(script),
+            "--",
+            str(target),
+        ],
+        timeout=timeout,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert target.is_file() and target.stat().st_size > 0
 
 
-def test_postprocess_end_to_end_with_real_blender(ctx, blender):
+@pytest.fixture(scope="session")
+def sample_glb(blender, tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("blender_sample")
+    script = tmp / "gen_sample.py"
+    script.write_text(GEN_SCRIPT, encoding="utf-8")
+    target = tmp / "sample.glb"
+    _run_gen(blender, script, target)
+    return target.read_bytes()
+
+
+def _postprocess(ctx, input_name, output_name, options):
+    params = postprocess_tool.make_params(input_name, output_name, options)
+    return postprocess_tool.run_postprocess(ctx, params)
+
+
+def test_postprocess_end_to_end_with_real_blender(ctx, sample_glb):
     ws = ctx.settings.workspace
     sample = ws / "sample.glb"
-    _make_sample(blender, sample)
+    sample.write_bytes(sample_glb)
 
     before = inspect_glb(sample)
     assert before["bone_count"] == 3
@@ -101,6 +139,84 @@ def test_postprocess_end_to_end_with_real_blender(ctx, blender):
     assert after["root_bones"] == ["root"]
     assert after["healthy"] is True, after["issues"]
     assert after["max_influences"] <= 2
+
+
+def test_add_root_always_creates_new_root_with_custom_name(ctx, sample_glb):
+    (ctx.settings.workspace / "sample.glb").write_bytes(sample_glb)
+    result = _postprocess(ctx, "sample.glb", "always_root", {"add_root": "always", "root_name": "rig_root"})
+    report = result["report"]
+    assert report["ok"] is True
+    assert report["bones_added"] == ["rig_root"]
+    assert report["root_bones_after"] == ["rig_root"], report
+    assert report["bone_count"] == 4
+    after = inspect_glb(Path(result["output_path"]))
+    assert after["bone_count"] == 4
+    assert after["root_bones"] == ["rig_root"]
+    assert after["healthy"] is True, after["issues"]
+    assert any("'rig_root'" in w for w in after["warnings"])
+
+
+def test_add_root_never_and_rename_keep_preserves_original_names(ctx, sample_glb):
+    (ctx.settings.workspace / "sample.glb").write_bytes(sample_glb)
+    result = _postprocess(
+        ctx,
+        "sample.glb",
+        "kept",
+        {"add_root": "never", "rename": "keep", "root_name": "root"},
+    )
+    report = result["report"]
+    assert report["ok"] is True
+    assert report["bones_added"] == []
+    assert report["renames"] == {}
+    assert report["bones_renamed"] == 0
+    assert report["root_bones_after"] == ["Armature"]
+    after = inspect_glb(Path(result["output_path"]))
+    assert after["bone_count"] == 3
+    assert after["root_bones"] == ["Armature"]
+    assert {"Armature", "Upper Arm", "Hand.L"} <= set(after["bone_names"])
+    assert any("空格" in w for w in after["warnings"])
+    assert after["healthy"] is True
+
+
+def test_max_influences_and_weight_threshold_are_applied(ctx, sample_glb):
+    (ctx.settings.workspace / "sample.glb").write_bytes(sample_glb)
+    result = _postprocess(ctx, "sample.glb", "tight", {"max_influences": 1, "weight_threshold": 0.5})
+    report = result["report"]
+    assert report["options"]["max_influences"] == 1
+    assert report["options"]["weight_threshold"] == 0.5
+    assert report["weights"]["max_influences_after"] == 1
+    assert report["weights"]["influences_removed"] >= 1
+    assert report["weights"]["unweighted"] == 0
+
+    persisted = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))
+    assert persisted["tool"] == "postprocess_rig"
+    assert persisted["input"] == "sample.glb"
+    assert persisted["output"] == "tight.glb"
+    assert persisted["options"] == report["options"]
+    assert persisted["weights"] == report["weights"]
+
+    after = inspect_glb(Path(result["output_path"]))
+    assert after["max_influences"] == 1
+    assert after["healthy"] is True, after["issues"]
+
+
+def test_unrigged_glb_warns_but_exports(ctx, blender, tmp_path):
+    script = tmp_path / "gen_unrigged.py"
+    script.write_text(UNRIGGED_SCRIPT, encoding="utf-8")
+    sample = ctx.settings.workspace / "unrigged.glb"
+    _run_gen(blender, script, sample)
+    result = _postprocess(ctx, "unrigged.glb", None, None)
+    report = result["report"]
+    assert report["ok"] is True
+    assert report["armature_count"] == 0
+    assert report["bone_count"] == 0
+    assert report["root_bones_after"] == []
+    assert any("没有找到 armature" in w for w in report["warnings"])
+    out = ctx.settings.out_dir / "unrigged_godot.glb"
+    assert out.is_file() and out.stat().st_size > 0
+    after = inspect_glb(out)
+    assert after["bone_count"] == 0 and after["healthy"] is False
+    assert any("skin" in issue for issue in after["issues"])
 
 
 def test_invalid_glb_content_fails_cleanly(ctx, blender):

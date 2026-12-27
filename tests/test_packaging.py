@@ -90,6 +90,32 @@ def test_release_workflow_is_configured_for_tag_releases():
     assert re.search(r"tag.*version", release, re.IGNORECASE)
 
 
+def test_ci_runs_python_matrix_with_coverage_and_packaging_job():
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert re.search(r"python-version:\s*\[\s*\"3\.11\"\s*,\s*\"3\.12\"\s*,\s*\"3\.13\"\s*\]", ci)
+    assert "matrix.python-version" in ci
+    assert "--cov=unirigflow" in ci
+    assert "--cov-report=term-missing" in ci
+    assert "--cov-report=xml" in ci
+    assert "actions/upload-artifact@v4" in ci
+    assert "name: coverage-xml" in ci
+    assert re.search(r"^  package:", ci, re.MULTILINE)
+    assert "scripts/verify_install.py" in ci
+
+
+def test_dev_dependencies_and_coverage_config():
+    with (REPO / "pyproject.toml").open("rb") as fh:
+        data = tomllib.load(fh)
+    dev = data["project"]["optional-dependencies"]["dev"]
+    assert any(dep.startswith("pytest-cov") for dep in dev)
+    assert data["tool"]["coverage"]["run"]["source"] == ["unirigflow"]
+    assert data["tool"]["coverage"]["run"]["branch"] is True
+    assert data["tool"]["coverage"]["report"]["show_missing"] is True
+    gitignore = (REPO / ".gitignore").read_text(encoding="utf-8")
+    for entry in (".coverage", "coverage.xml", "htmlcov/"):
+        assert entry in gitignore
+
+
 def test_community_files_and_docs_exist():
     for relative in (
         "CONTRIBUTING.md",

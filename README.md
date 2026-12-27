@@ -2,7 +2,7 @@
 
 > **非官方声明**：UniRigFlow 是第三方编排层，与 VAST-AI（UniRig）、Blender Foundation、DeepSeek 均无关联，也未获其背书。模型权重的商用许可请自行阅读模型卡评估；使用本项目产生的一切风险由使用者自行承担。
 
-把 **UniRig 自动绑定** 和 **Blender 绑定后处理** 串成一条 stdio MCP 流水线：任何支持 MCP 的客户端（Claude Desktop、Happen、DeepSeek Harness 等）挂载后，都能让 Agent 调用 `rig_character` → `postprocess_rig` → 得到 Godot 可用的 GLB。
+把 **UniRig 自动绑定** 和 **Blender 绑定后处理** 串成一条 stdio MCP 流水线：任何支持 MCP 的客户端（Happex、Claude Desktop、DeepSeek Harness 等）挂载后，都能让 Agent 调用 `rig_character` → `postprocess_rig` → 得到 Godot 可用的 GLB。
 
 ## 当前状态：M3 分发与社区已实现（PyPI 实际发布与真实 GPU 端到端实测待补）
 
@@ -24,6 +24,7 @@
   - 客户端接入配置（`config/claude_desktop_config.json.example` 的 command/args、`config/dsh_patch.yml`）已用真实 stdio 子进程测试；WSL2 + NVIDIA 完整流程见 [docs/wsl.md](docs/wsl.md)
 - ✅ M3 分发与社区：
   - 打包元数据（`project.urls`、classifiers、随包附带 `LICENSE` / `THIRD_PARTY_NOTICES.md`）；`uv build` 生成 sdist + wheel，CI 会构建、用 `scripts/check_dist.py` 校验内容（不含权重/Blender/venv），再在干净 venv 安装 wheel 并用 `scripts/verify_install.py` 启动真实 stdio 子进程调用工具
+  - CI 测试矩阵覆盖 Python 3.11 / 3.12 / 3.13，使用 `pytest-cov` 输出分支覆盖率（3.12 上传 `coverage.xml`），打包与干净安装校验独立为 `package` job；Blender 后处理用例覆盖 add_root=always/never、rename=keep、max_influences/weight_threshold 边界与无 armature 输入
   - `.github/workflows/release.yml`：推送 `v*` tag 时校验版本、跑 lint/测试/打包校验、创建只含 wheel + sdist 的 GitHub Release；可选 PyPI trusted publishing（`PUBLISH_TO_PYPI=true`）；流程见 [docs/releasing.md](docs/releasing.md)
   - 客户端接入文档 [docs/clients.md](docs/clients.md)、uvx 配置示例 [config/uvx_config.json.example](config/uvx_config.json.example)、信息性薄清单 `plugin/manifest.json`
   - macOS postprocess-only 路径：[docs/macos-postprocess.md](docs/macos-postprocess.md)

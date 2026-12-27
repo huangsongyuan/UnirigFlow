@@ -251,7 +251,12 @@ def process(args, report):
 
     warnings = report["warnings"]
     armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    # Blender's glTF importer may add a helper mesh as a bone custom shape (e.g. Icosphere).
+    # It is not part of the exported model, so exclude it from weight statistics/warnings.
+    bone_shapes = {
+        pb.custom_shape for arm in armatures for pb in arm.pose.bones if pb.custom_shape is not None
+    }
+    meshes = [o for o in bpy.data.objects if o.type == "MESH" and o not in bone_shapes]
     if not armatures:
         warnings.append("没有找到 armature：输入模型可能未绑定，仅原样导出")
     if not meshes:
