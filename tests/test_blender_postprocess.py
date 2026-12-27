@@ -97,8 +97,9 @@ def test_postprocess_end_to_end_with_real_blender(ctx, blender):
     assert after["max_influences"] <= 2
 
 
-def test_invalid_glb_content_fails_cleanly(ctx):
+def test_invalid_glb_content_fails_cleanly(ctx, blender):
     # Garbage with a .glb suffix passes the whitelist but must fail as PROCESS_FAILED with diagnostics.
+    # Depends on the `blender` fixture so it is skipped (not failed) on machines without Blender.
     from unirigflow.errors import ToolError
 
     ws = ctx.settings.workspace
