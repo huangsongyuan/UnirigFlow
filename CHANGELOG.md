@@ -26,6 +26,10 @@
   `CONTRIBUTING.md`、`SECURITY.md`、issue/PR 模板、信息性 `plugin/manifest.json`。
 - GPU 实机验收准备：`docs/gpu-validation.md`、`scripts/validate_gpu.sh`、`scripts/collect_env.py`；
   CI 增加 Windows job 静态解析 `install.ps1`（Windows PowerShell 5.1 与 PowerShell 7）。
+- 无 GPU 可测的增强：`rig_character(job=true)` 通过 session 级 MCP log 通知（`notifications/message`，
+  logger `unirigflow`）实时推送进度；CUDA 依赖矩阵提取为 `unirigflow.cuda_matrix` 并支持
+  `./install.sh --dry-run` 预览；`inspect_rig` 对 .gltf/.fbx/.obj 与伪装后缀的 GLB、Draco/meshopt
+  压缩 GLB 给出明确提示/警告（输出新增 `extensions_used` / `compressed` 字段）。
 
 ### Documentation
 

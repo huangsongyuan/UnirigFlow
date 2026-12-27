@@ -105,6 +105,65 @@ def test_run_inspect_enforces_workspace_and_suffix(ctx):
     assert exc.value.code == "PATH_DENIED"
 
 
+def test_non_glb_inputs_get_actionable_hints(ctx):
+    ws = ctx.settings.workspace
+    for name, keyword in (("model.gltf", "glTF Binary"), ("character.fbx", "rig_character"), ("mesh.obj", "postprocess_rig")):
+        (ws / name).write_text("placeholder", encoding="utf-8")
+        with pytest.raises(ToolError) as exc:
+            inspect_tool.run_inspect(ctx, name)
+        assert exc.value.code == "INPUT_INVALID"
+        assert exc.value.hint and keyword in exc.value.hint
+        assert ".glb" in exc.value.hint
+
+    (ws / "notes.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(ToolError) as exc:
+        inspect_tool.run_inspect(ctx, "notes.txt")
+    assert exc.value.code == "INPUT_INVALID"
+
+
+def test_gltf_json_and_fbx_content_renamed_as_glb_get_specific_errors(tmp_path):
+    gltf = tmp_path / "text.glb"
+    gltf.write_text('{"asset": {"version": "2.0"}}', encoding="utf-8")
+    with pytest.raises(ToolError) as exc:
+        inspect_glb(gltf)
+    assert exc.value.code == "INPUT_INVALID"
+    assert "文本 glTF" in exc.value.message
+    assert exc.value.hint and ".glb" in exc.value.hint
+
+    fbx = tmp_path / "binary.glb"
+    fbx.write_bytes(b"Kaydara FBX Binary  \x00\x1a\x00" + b"\x00" * 32)
+    with pytest.raises(ToolError) as exc:
+        inspect_glb(fbx)
+    assert exc.value.code == "INPUT_INVALID"
+    assert "FBX" in exc.value.message
+    assert exc.value.hint and "rig_character" in exc.value.hint
+
+
+def test_compressed_glb_warns_and_skips_weight_stats(tmp_path):
+    from glb_helpers import make_glb, rigged_gltf
+
+    gltf, binary = rigged_gltf(weights_rows=[(1, 0, 0, 0)], parents={1: 0})
+    gltf["extensionsUsed"] = ["KHR_draco_mesh_compression", "KHR_texture_basisu"]
+    gltf["extensionsRequired"] = ["KHR_draco_mesh_compression"]
+    path = tmp_path / "draco.glb"
+    path.write_bytes(make_glb(gltf, binary))
+    report = inspect_glb(path)
+    assert report["compressed"] is True
+    assert "KHR_draco_mesh_compression" in report["extensions_used"]
+    assert "KHR_texture_basisu" in report["extensions_used"]
+    assert any("KHR_draco_mesh_compression" in w and "跳过权重统计" in w for w in report["warnings"])
+    assert not any("没有任何权重" in issue for issue in report["issues"])
+    assert report["vertex_count"] == 0 and report["unweighted_vertices"] == 0
+    assert report["bone_count"] == 2 and report["root_bones"] == ["root"]
+
+
+def test_uncompressed_glb_reports_empty_extensions(tmp_path):
+    path = write_rigged_glb(tmp_path / "plain.glb", weights_rows=[(1, 0, 0, 0)])
+    report = inspect_glb(path)
+    assert report["compressed"] is False
+    assert report["extensions_used"] == []
+
+
 def PathAwareName(path: str) -> str:
     from pathlib import Path
 

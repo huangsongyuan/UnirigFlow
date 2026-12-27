@@ -26,7 +26,7 @@ Typical order for a full pipeline:
 3. inspect_rig(glb_path) -> read-only health report (bone count, root bones, influences, unweighted vertices)
 All paths are relative to the workspace root unless absolute, and must stay inside the workspace.
 Long running calls send MCP progress notifications when the client provides a progress token.
-For clients with short tool timeouts, pass job=true, then poll get_job(job_id) (progress is stored on the job record); cancel with cancel_job(job_id).
+For clients with short tool timeouts, pass job=true, then poll get_job(job_id) (progress is stored on the job record and also forwarded as MCP progress notifications while the client session stays open); cancel with cancel_job(job_id).
 Errors carry a code (INPUT_INVALID, PATH_DENIED, BACKEND_MISSING, GPU_UNAVAILABLE, TIMEOUT, PROCESS_FAILED, CANCELLED, NOT_FOUND).
 """
 
@@ -44,6 +44,34 @@ def _mcp_progress_listener(mcp_ctx: Context | None) -> Callable[[str, float, str
         async def _send() -> None:
             with contextlib.suppress(Exception):
                 await mcp_ctx.report_progress(fraction * 100.0, 100.0, message or None)
+
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_send()))
+
+    return listener
+
+
+def _mcp_log_progress_listener(mcp_ctx: Context | None) -> Callable[[str, float, str], None] | None:
+    """Bridge background job progress to session-level MCP log notifications.
+
+    MCP progress tokens are tied to a single request, so job=true (which returns before
+    the work finishes) reports progress via notifications/message instead; clients can
+    receive them with a log handler while the session stays open.
+    """
+    if mcp_ctx is None:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+        session = mcp_ctx.session  # capture now: request context is gone once job=true returns
+    except (RuntimeError, AttributeError, LookupError):
+        return None
+
+    def listener(job_id: str, fraction: float, message: str) -> None:
+        text = f"[{job_id}] {int(round(fraction * 100))}% {message}".strip()
+
+        async def _send() -> None:
+            with contextlib.suppress(Exception):
+                await session.send_log_message(level="info", data=text, logger="unirigflow")
 
         with contextlib.suppress(RuntimeError):
             loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_send()))
@@ -78,7 +106,9 @@ def create_server(ctx: AppContext | None = None) -> FastMCP:
             ctx, params, cancel_event=handle.cancel_event, progress=handle.report_progress
         )
         if job:
-            return ctx.jobs.submit("rig_character", job_params, runner)
+            return ctx.jobs.submit(
+                "rig_character", job_params, runner, on_progress=_mcp_log_progress_listener(mcp_ctx)
+            )
         return await asyncio.to_thread(
             ctx.jobs.run_now,
             "rig_character",

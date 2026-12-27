@@ -20,6 +20,7 @@
 
 `install.sh` 参数：
 
+- `--dry-run`：只检测平台/GPU/CUDA 并打印将选择的依赖矩阵、固定 UniRig commit 与权重计划；不创建 venv、不安装、不下载、不写入数据目录（矩阵选择逻辑在 `unirigflow.cuda_matrix`，有单元测试覆盖）。
 - `--with-weights`：安装完成后运行 `scripts/fetch_weights.py`（约 5.5 GiB；不加 `--yes` 时会交互确认）。
 - `--yes` / `-y`：与 `--with-weights` 搭配时跳过确认。
 - `--with-flash-attn`：尝试编译安装 flash-attn（需要 nvcc；较慢，可选）。

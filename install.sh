@@ -9,7 +9,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
-USAGE="用法: ./install.sh [--with-flash-attn] [--with-weights] [--yes]
+USAGE="用法: ./install.sh [--dry-run] [--with-flash-attn] [--with-weights] [--yes]
+  --dry-run          只打印平台/GPU/CUDA 依赖矩阵与固定版本计划，不创建 venv、不安装、不下载
   --with-flash-attn  尝试安装 flash-attn（需要 nvcc；默认不装，缺失时使用内置 PyTorch MHA 兼容实现）
   --with-weights     同时下载并校验固定 revision 的 UniRig 权重（约 5.5 GiB，不进入仓库）
   --yes              与 --with-weights 搭配时跳过交互确认
@@ -18,8 +19,10 @@ USAGE="用法: ./install.sh [--with-flash-attn] [--with-weights] [--yes]
 WITH_FLASH_ATTN=0
 WITH_WEIGHTS=0
 ASSUME_YES=0
+DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
+    --dry-run)         DRY_RUN=1 ;;
     --with-flash-attn) WITH_FLASH_ATTN=1 ;;
     --with-weights)    WITH_WEIGHTS=1 ;;
     --yes|-y)          ASSUME_YES=1 ;;
@@ -58,7 +61,7 @@ else
   warn "未检测到 NVIDIA GPU / 驱动（rig_character 需要 CUDA GPU）"
 fi
 
-# ---- 3. Python + server venv ------------------------------------------------
+# ---- 3. Python (detect only; venv creation happens after the dry-run check) --
 PYTHON_BIN="${PYTHON:-}"
 if [ -z "$PYTHON_BIN" ]; then
   if command -v python3.12 >/dev/null 2>&1; then PYTHON_BIN="python3.12"
@@ -68,6 +71,85 @@ if [ -z "$PYTHON_BIN" ]; then
 fi
 say "使用 Python: $($PYTHON_BIN --version 2>&1)"
 
+# ---- 4. Blender (detect only) ------------------------------------------------
+if [ -n "${UNIRIGFLOW_BLENDER:-}" ] && [ -x "${UNIRIGFLOW_BLENDER}" ]; then
+  say "Blender: $UNIRIGFLOW_BLENDER"
+elif command -v blender >/dev/null 2>&1; then
+  say "Blender: $(command -v blender)"
+elif [ "$PLATFORM" = "macos" ] && [ -x "/Applications/Blender.app/Contents/MacOS/Blender" ]; then
+  say "Blender: /Applications/Blender.app/Contents/MacOS/Blender"
+else
+  warn "未找到 Blender（postprocess_rig 需要 Blender 4.2+；可设置 UNIRIGFLOW_BLENDER）"
+fi
+
+# ---- 5. Pins, CUDA matrix helper and dry-run plan ----------------------------
+DATA_DIR="${UNIRIGFLOW_DATA_DIR:-$HOME/.local/share/unirigflow}"
+export UNIRIGFLOW_DATA_DIR="$DATA_DIR"
+UNIRIG_VENV="$DATA_DIR/unirig-venv"
+UNIRIG_REPO_DIR="$DATA_DIR/unirig/UniRig"
+UNIRIG_MARKER="$DATA_DIR/unirig/commit.txt"
+
+read_unirig_const() {
+  local name="$1" out=""
+  if [ -x ".venv/bin/python" ]; then
+    out="$(.venv/bin/python -c "from unirigflow.backends.unirig import $name; print($name)" 2>/dev/null || true)"
+  fi
+  if [ -z "$out" ]; then
+    out="$(PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" -c "from unirigflow.backends.unirig import $name; print($name)" 2>/dev/null || true)"
+  fi
+  if [ -z "$out" ]; then
+    out="$(grep -h -m1 -E "^${name} = " "$REPO_ROOT/src/unirigflow/weights.py" "$REPO_ROOT/src/unirigflow/backends/unirig.py" 2>/dev/null | head -1 | sed -E 's/^[^=]+=[[:space:]]*//; s/^"//; s/"$//')"
+  fi
+  printf '%s' "$out"
+}
+
+PINNED_COMMIT="$(read_unirig_const UNIRIG_COMMIT)"
+PINNED_REPO_URL="$(read_unirig_const UNIRIG_REPO_URL)"
+
+# Delegates to unirigflow.cuda_matrix so the selection logic is unit-tested without a GPU.
+select_cuda_matrix() {
+  local out
+  if [ -x ".venv/bin/python" ]; then
+    out="$(.venv/bin/python -m unirigflow.cuda_matrix --shell "$1" 2>/dev/null)" || return 1
+  else
+    out="$(PYTHONPATH="$REPO_ROOT/src" "$PYTHON_BIN" -m unirigflow.cuda_matrix --shell "$1" 2>/dev/null)" || return 1
+  fi
+  eval "$out"
+}
+
+if [ "$DRY_RUN" = "1" ]; then
+  say "dry-run：只打印计划，不创建 venv、不安装依赖、不下载权重、不写入数据目录"
+  if [ -x ".venv/bin/python" ]; then
+    say "Server venv: .venv（已存在）"
+  else
+    say "Server venv: .venv（将使用 $PYTHON_BIN 创建并安装）"
+  fi
+  say "数据目录: $DATA_DIR"
+  if [ "$PLATFORM" = "macos" ]; then
+    say "UniRig 后端: 跳过（macOS 不支持 CUDA 推理；postprocess_rig / inspect_rig 可用）"
+  elif [ "$HAS_GPU" != "1" ]; then
+    say "UniRig 后端: 跳过（未检测到 NVIDIA GPU）"
+  elif [ -z "$CUDA_VERSION" ]; then
+    say "UniRig 后端: 跳过（无法确定 CUDA 版本）"
+  elif select_cuda_matrix "$CUDA_VERSION"; then
+    say "UniRig 依赖矩阵: CUDA $CUDA_VERSION -> $TAG"
+    say "  torch/torchvision: $TORCH_SPEC / $TORCHVISION_SPEC"
+    say "  spconv: $SPCONV_SPEC"
+    say "  PyG: torch_scatter==$SCATTER_VERSION torch_cluster==$CLUSTER_VERSION"
+    say "  PyG find-links: $PYG_INDEX"
+    say "固定 UniRig commit: ${PINNED_COMMIT:0:12} ($PINNED_REPO_URL)"
+    if [ "$WITH_WEIGHTS" = "1" ]; then
+      say "权重: 将下载并校验固定 revision（约 5.5 GiB）"
+    else
+      say "权重: 不下载（加 --with-weights 或稍后运行 scripts/fetch_weights.py --yes）"
+    fi
+  else
+    warn "CUDA $CUDA_VERSION 过旧（需要驱动支持 CUDA >= 11.8）：将跳过 UniRig 后端"
+  fi
+  exit 0
+fi
+
+# ---- 6. Server venv ----------------------------------------------------------
 if [ ! -x ".venv/bin/python" ]; then
   if command -v uv >/dev/null 2>&1; then
     uv venv --python "$PYTHON_BIN" .venv
@@ -83,69 +165,7 @@ else
 fi
 say "MCP Server (轻量 venv) 已安装: .venv"
 
-# ---- 4. Blender --------------------------------------------------------------
-if [ -n "${UNIRIGFLOW_BLENDER:-}" ] && [ -x "${UNIRIGFLOW_BLENDER}" ]; then
-  say "Blender: $UNIRIGFLOW_BLENDER"
-elif command -v blender >/dev/null 2>&1; then
-  say "Blender: $(command -v blender)"
-elif [ "$PLATFORM" = "macos" ] && [ -x "/Applications/Blender.app/Contents/MacOS/Blender" ]; then
-  say "Blender: /Applications/Blender.app/Contents/MacOS/Blender"
-else
-  warn "未找到 Blender（postprocess_rig 需要 Blender 4.2+；可设置 UNIRIGFLOW_BLENDER）"
-fi
-
-# ---- 5. UniRig backend (isolated venv + pinned source) -----------------------
-DATA_DIR="${UNIRIGFLOW_DATA_DIR:-$HOME/.local/share/unirigflow}"
-export UNIRIGFLOW_DATA_DIR="$DATA_DIR"
-UNIRIG_VENV="$DATA_DIR/unirig-venv"
-UNIRIG_REPO_DIR="$DATA_DIR/unirig/UniRig"
-UNIRIG_MARKER="$DATA_DIR/unirig/commit.txt"
-
-PINNED_COMMIT="$(.venv/bin/python -c 'from unirigflow.backends.unirig import UNIRIG_COMMIT; print(UNIRIG_COMMIT)')"
-PINNED_REPO_URL="$(.venv/bin/python -c 'from unirigflow.backends.unirig import UNIRIG_REPO_URL; print(UNIRIG_REPO_URL)')"
-
-select_cuda_matrix() {
-  local ver="$1" major minor
-  IFS=. read -r major minor <<< "$ver"
-  major="${major:-0}"; minor="${minor:-0}"
-  # Sets: TAG TORCH_SPEC TORCHVISION_SPEC SPCONV_SPEC SCATTER_VERSION CLUSTER_VERSION PYG_INDEX
-  if [ "$major" -gt 12 ] || { [ "$major" -eq 12 ] && [ "$minor" -ge 6 ]; }; then
-    TAG="cu126"
-    TORCH_SPEC="torch==2.7.1+cu126"
-    TORCHVISION_SPEC="torchvision==0.22.1+cu126"
-    SPCONV_SPEC="spconv-cu126==2.3.8"
-    SCATTER_VERSION="2.1.2+pt27cu126"
-    CLUSTER_VERSION="1.6.3+pt27cu126"
-    PYG_INDEX="https://data.pyg.org/whl/torch-2.7.0+cu126.html"
-  elif [ "$major" -eq 12 ] && [ "$minor" -ge 4 ]; then
-    TAG="cu124"
-    TORCH_SPEC="torch==2.6.0+cu124"
-    TORCHVISION_SPEC="torchvision==0.21.0+cu124"
-    SPCONV_SPEC="spconv-cu124==2.3.8"
-    SCATTER_VERSION="2.1.2+pt26cu124"
-    CLUSTER_VERSION="1.6.3+pt26cu124"
-    PYG_INDEX="https://data.pyg.org/whl/torch-2.6.0+cu124.html"
-  elif [ "$major" -eq 12 ] && [ "$minor" -lt 4 ]; then
-    TAG="cu121"
-    TORCH_SPEC="torch==2.5.1+cu121"
-    TORCHVISION_SPEC="torchvision==0.20.1+cu121"
-    SPCONV_SPEC="spconv-cu121==2.3.8"
-    SCATTER_VERSION="2.1.2+pt25cu121"
-    CLUSTER_VERSION="1.6.3+pt25cu121"
-    PYG_INDEX="https://data.pyg.org/whl/torch-2.5.0+cu121.html"
-  elif [ "$major" -eq 11 ] && [ "$minor" -ge 8 ]; then
-    TAG="cu118"
-    TORCH_SPEC="torch==2.5.1+cu118"
-    TORCHVISION_SPEC="torchvision==0.20.1+cu118"
-    SPCONV_SPEC="spconv-cu118==2.3.8"
-    SCATTER_VERSION="2.1.2+pt25cu118"
-    CLUSTER_VERSION="1.6.3+pt25cu118"
-    PYG_INDEX="https://data.pyg.org/whl/torch-2.5.0+cu118.html"
-  else
-    return 1
-  fi
-  return 0
-}
+# ---- 7. UniRig backend (isolated venv + pinned source) -----------------------
 
 install_unirig_backend() {
   local tag torch_spec torchvision_spec spconv_spec scatter_version cluster_version pyg_index
@@ -263,6 +283,6 @@ else
   warn "无 NVIDIA GPU：跳过 UniRig 后端；如为 WSL2，请确认已透传 GPU（nvidia-smi 可用）"
 fi
 
-# ---- 6. doctor ---------------------------------------------------------------
+# ---- 8. doctor ---------------------------------------------------------------
 .venv/bin/python -m unirigflow.doctor
 say "完成。启动 MCP Server: .venv/bin/unirigflow-mcp"

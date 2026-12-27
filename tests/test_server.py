@@ -138,6 +138,54 @@ def test_rig_character_sends_mcp_progress(ctx, monkeypatch):
     assert any("stage 1" in (e[2] or "") for e in events)
 
 
+def test_rig_character_job_mode_sends_log_progress(ctx, monkeypatch):
+    import time
+    from pathlib import Path
+
+    from unirigflow.backends import unirig
+
+    monkeypatch.setattr(unirig, "ensure_ready", lambda _settings: None)
+
+    def fake_run(settings, *, input_model, output_tmp, seed=0, cancel_event=None, progress=None):
+        assert progress is not None
+        progress(0.5, "job stage")
+        time.sleep(0.05)
+        Path(output_tmp).write_bytes(b"rigged")
+        return {"duration_s": 0.1, "warnings": [], "log_path": "x", "log_tail": ""}
+
+    monkeypatch.setattr(unirig, "run_rig", fake_run)
+    (ctx.settings.workspace / "hero.glb").write_bytes(b"glTF")
+    events = []
+
+    async def log_handler(params):
+        events.append((params.level, params.logger, params.data))
+
+    async def _run():
+        async with Client(create_server(ctx), log_handler=log_handler) as client:
+            first = await client.call_tool(
+                "rig_character",
+                {"model_path": "hero.glb", "job": True},
+                raise_on_error=False,
+            )
+            data, text, is_error = _extract(first)
+            assert not is_error, text
+            job_id = data["job_id"]
+            deadline = asyncio.get_running_loop().time() + 5
+            job = None
+            while asyncio.get_running_loop().time() < deadline:
+                got = await client.call_tool("get_job", {"job_id": job_id}, raise_on_error=False)
+                job, _, _ = _extract(got)
+                if job["status"] in ("succeeded", "failed", "cancelled"):
+                    await asyncio.sleep(0.05)
+                    break
+                await asyncio.sleep(0.02)
+            assert job is not None and job["status"] == "succeeded", job
+
+    asyncio.run(_run())
+    texts = [data for _, _, data in events]
+    assert any("50%" in t and "job stage" in t for t in texts), events
+
+
 def test_postprocess_reports_missing_blender(ctx, tmp_path):
     from conftest import make_settings
     from unirigflow.context import AppContext

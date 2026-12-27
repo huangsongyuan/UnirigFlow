@@ -47,7 +47,8 @@ unirigflow/
 │   ├── doctor.py              # 薄封装，转调 unirigflow.doctor
 │   └── smoke.sh               # 冒烟脚本
 ├── src/unirigflow/
-│   ├── server.py              # FastMCP 入口（轻量，MCP progress 桥接）
+│   ├── server.py              # FastMCP 入口（轻量，MCP progress / job 日志通知桥接）
+│   ├── cuda_matrix.py         # CUDA 版本 -> torch/spconv/PyG 依赖矩阵（install.sh 调用，可单测）
 │   ├── config.py              # 环境变量与默认值
 │   ├── safety.py              # 路径白名单、子进程封装（超时/取消/心跳）
 │   ├── jobs.py                # job 存储、progress、GPU 锁使用约定

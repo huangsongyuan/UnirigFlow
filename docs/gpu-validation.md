@@ -23,6 +23,7 @@
 ```bash
 git clone git@github.com:huangsongyuan/UnirigFlow.git
 cd UnirigFlow
+./install.sh --dry-run               # 先确认 CUDA 版本选中的矩阵（cu126 / cu124 / cu121 / cu118）
 ./install.sh --with-weights --yes
 ```
 

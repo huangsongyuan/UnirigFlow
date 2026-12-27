@@ -28,6 +28,7 @@ _COMPONENT = {
 }
 _TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
 _BAD_BONE_NAME = re.compile(r"\s")
+_COMPRESSED_EXTENSIONS = ("KHR_draco_mesh_compression", "EXT_meshopt_compression")
 
 
 def parse_glb(path: Path) -> tuple[dict[str, Any], bytes]:
@@ -37,9 +38,26 @@ def parse_glb(path: Path) -> tuple[dict[str, Any], bytes]:
         raise ToolError("INPUT_INVALID", f"无法读取文件: {exc}") from exc
     if len(data) < 20:
         raise ToolError("INPUT_INVALID", "不是有效的 GLB：文件过短")
+    head = data[:512].lstrip()
+    if head.startswith(b"{"):
+        raise ToolError(
+            "INPUT_INVALID",
+            "文件内容是文本 glTF JSON，不是二进制 GLB",
+            hint="请在 Blender 中导出为 glTF Binary (.glb) 后重试",
+        )
+    if data.startswith(b"Kaydara FBX Binary") or head.startswith(b"; FBX") or b"FBXHeaderExtension" in data[:512]:
+        raise ToolError(
+            "INPUT_INVALID",
+            "文件内容是 FBX，不是二进制 GLB",
+            hint="请先运行 rig_character（支持 .fbx 输入）或 postprocess_rig 生成 GLB，再用 inspect_rig 检查",
+        )
     magic, version, _length = struct.unpack_from("<III", data, 0)
     if magic != _GLB_MAGIC or version != 2:
-        raise ToolError("INPUT_INVALID", "不是有效的 GLB v2 文件（magic/version 不匹配）", hint="inspect_rig 目前只支持二进制 .glb")
+        raise ToolError(
+            "INPUT_INVALID",
+            "不是有效的 GLB v2 文件（magic/version 不匹配）",
+            hint="inspect_rig 目前只支持二进制 .glb；.gltf/.fbx/.obj 请先用 Blender 导出为 .glb",
+        )
     offset = 12
     gltf: dict[str, Any] | None = None
     binary = b""
@@ -88,6 +106,13 @@ def inspect_glb(path: Path, *, max_bones_listed: int = 200) -> dict[str, Any]:
     meshes: list[dict[str, Any]] = gltf.get("meshes", [])
     issues: list[str] = []
     warnings: list[str] = []
+    extensions = set(gltf.get("extensionsUsed") or []) | set(gltf.get("extensionsRequired") or [])
+    compressed = sorted(extensions.intersection(_COMPRESSED_EXTENSIONS))
+    if compressed:
+        warnings.append(
+            f"GLB 使用了压缩扩展 {', '.join(compressed)}；inspect_rig 无法解码压缩后的几何/权重，已跳过权重统计"
+            "（可先用 Blender 导出未压缩 .glb 再检查）"
+        )
 
     parent: dict[int, int] = {}
     for i, node in enumerate(nodes):
@@ -123,7 +148,7 @@ def inspect_glb(path: Path, *, max_bones_listed: int = 200) -> dict[str, Any]:
     max_influences = 0
     bad_joint_refs = 0
     weight_stats_done = False
-    for mesh in meshes:
+    for mesh in meshes if not compressed else []:
         for prim in mesh.get("primitives", []):
             attrs = prim.get("attributes", {})
             if "WEIGHTS_0" not in attrs or "JOINTS_0" not in attrs:
@@ -151,7 +176,7 @@ def inspect_glb(path: Path, *, max_bones_listed: int = 200) -> dict[str, Any]:
         issues.append(f"单顶点最大权重影响数为 {max_influences}（Godot 只取前 4 个）")
     if bad_joint_refs:
         issues.append(f"{bad_joint_refs} 个非零权重指向了不存在的骨骼索引")
-    if not weight_stats_done and skins:
+    if not weight_stats_done and skins and not compressed:
         warnings.append("网格没有 WEIGHTS_0/JOINTS_0 属性")
 
     return {
@@ -167,6 +192,8 @@ def inspect_glb(path: Path, *, max_bones_listed: int = 200) -> dict[str, Any]:
         "vertex_count": vertex_count,
         "unweighted_vertices": unweighted,
         "max_influences": max_influences,
+        "extensions_used": sorted(extensions),
+        "compressed": bool(compressed),
         "issues": issues,
         "warnings": warnings,
         "healthy": not issues,

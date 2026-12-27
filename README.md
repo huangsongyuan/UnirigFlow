@@ -10,15 +10,15 @@
 - ✅ workspace 路径白名单（含 symlink 逃逸防护）、输出名清理、子进程封装（无 shell、最小 env、超时、取消、进程组强杀、日志截断）
 - ✅ job 记录与单 worker 队列 + 跨进程文件锁（`rig_character(job=true)` → `get_job` / `cancel_job`）
 - ✅ Blender 后处理脚本 `src/unirigflow/blender_scripts/fix_rig.py`（导入、单一 root 骨、骨骼改名并同步顶点组、权重归一/阈值/影响数上限/空组清理、导出 GLB、报告 JSON）——在 macOS + Blender 5.2.2 上实测通过
-- ✅ `inspect_rig`：纯 Python 解析 GLB（无需 Blender），给出骨骼数、root 骨、最大权重影响数、未加权顶点、越界关节引用
+- ✅ `inspect_rig`：纯 Python 解析 GLB（无需 Blender），给出骨骼数、root 骨、最大权重影响数、未加权顶点、越界关节引用；非 GLB 输入（.gltf/.fbx/.obj/伪装后缀）与 Draco/meshopt 压缩 GLB 给出明确提示或警告
 - ✅ M1：
   - 固定 UniRig commit `6793c664`、HuggingFace revision `36842e2b`、OPT `facebook/opt-350m` revision `08ab08cc`
   - `scripts/fetch_weights.py`：固定 revision 下载 → size + sha256 校验 → 离线 HF 缓存（`<data_dir>/models/hf`），支持 `--yes`、`--check`、`HF_ENDPOINT`
-  - `install.sh`：UniRig 独立 venv（Python 3.11 + 按驱动 CUDA 选择的 torch/spconv/PyG 矩阵）、固定 commit 源码 checkout、可选 `--with-flash-attn`（默认不装，失败不致命）、`--with-weights`
+  - `install.sh`：UniRig 独立 venv（Python 3.11 + 按驱动 CUDA 选择的 torch/spconv/PyG 矩阵，选择逻辑见 `unirigflow.cuda_matrix` 可单测）、固定 commit 源码 checkout、可选 `--with-flash-attn`（默认不装，失败不致命）、`--with-weights`；`--dry-run` 只打印平台/GPU/CUDA 矩阵与固定版本计划，不安装不下载
   - `rig_character`：真实 5 阶段 UniRig 推理（extract → 骨架预测 → extract → 蒙皮预测 → merge），临时文件 + 原子替换输出 `workspace/out/<name>_rigged.glb`，附日志、超时/取消与失败提示
   - `scripts/make_sample.py` 示例模型生成器、`scripts/smoke.sh` 端到端冒烟、`@pytest.mark.gpu` 集成测试（默认跳过）
 - ✅ M2 健壮性：
-  - MCP progress 通知：`rig_character` / `postprocess_rig` 同步调用时，在阶段切换、进程心跳与完成时发送 progress（客户端带 progress token 时生效）；`job=true` 时 progress 持久化在 job 记录里，用 `get_job` 查看
+  - MCP progress 通知：`rig_character` / `postprocess_rig` 同步调用时，在阶段切换、进程心跳与完成时发送 progress（客户端带 progress token 时生效）；`job=true` 时 progress 同时持久化在 job 记录里（用 `get_job` 查看）并通过 session 级 MCP log 通知（`notifications/message`，logger `unirigflow`）实时推送，客户端用 log handler 接收
   - GPU 串行锁：所有 `rig_character` / `postprocess_rig` 先获取 `<data_dir>/locks/heavy.lock`（跨进程），等待时响应取消；超时由 `UNIRIGFLOW_RIG_TIMEOUT` / `UNIRIGFLOW_POST_TIMEOUT` 控制
   - 日志与 job 轮转：自动清理超过保留数量/天数的 rig 日志与 job 记录（默认 50 个 / 200 条、14 天，可配置）；`doctor` 输出当前数量与保留策略
   - 客户端接入配置（`config/claude_desktop_config.json.example` 的 command/args、`config/dsh_patch.yml`）已用真实 stdio 子进程测试；WSL2 + NVIDIA 完整流程见 [docs/wsl.md](docs/wsl.md)
@@ -68,6 +68,7 @@ GitHub Release 下载 wheel（`pip install unirigflow-*.whl`）或直接使用�
 要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。Windows 用户可先运行 `.\install.ps1 -Run`（`-InstallWsl` 可引导安装 WSL），并阅读 [docs/wsl.md](docs/wsl.md)。
 
 ```bash
+./install.sh --dry-run              # 可选：先预览平台/GPU/CUDA 依赖矩阵与固定版本（不安装、不下载）
 ./install.sh --with-weights --yes   # Server venv + UniRig 独立 venv + 固定 commit 源码 + 权重（约 5.5 GiB）
 .venv/bin/unirigflow-doctor         # 环境体检（gpu / blender / commit / weights）
 .venv/bin/python scripts/fetch_weights.py --check   # 仅校验权重 sha256
