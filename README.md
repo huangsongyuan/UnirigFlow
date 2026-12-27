@@ -29,13 +29,14 @@
   - macOS postprocess-only 路径：[docs/macos-postprocess.md](docs/macos-postprocess.md)
   - `install.ps1` 重写为 WSL2 引导（`-Distro` / `-InstallWsl` / `-Run` / `-NoWeights`，`wslpath` 转换路径）
   - 社区文件：`CONTRIBUTING.md`、`SECURITY.md`、issue 表单模板、PR 模板
+  - GPU 实机验收准备：[docs/gpu-validation.md](docs/gpu-validation.md)、`scripts/validate_gpu.sh`（doctor → 权重校验 → GPU 测试 → smoke → 采集报告）、`scripts/collect_env.py`；CI 增加 Windows job 静态解析 `install.ps1`；`CHANGELOG.md` 与 `.github/release.yml`
 - ⏳ **待办（需要账号或硬件）**：
   - PyPI 实际发布与 `v*` tag 的 GitHub Release 需要维护者账号配置（Trusted Publisher / 手动 `uv publish`），当前仓库只包含配置、工作流与本地校验，PyPI 上可能尚未有包；发布前可先用仓库 venv 或本地构建的 wheel
   - 真实 GPU 端到端验证：未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
   - `install.ps1` 未在 Windows 实机执行（本机无 `pwsh`）；`docs/wsl.md` 的 Windows + WSL2 实机复核同样待补
 - macOS / 无 GPU：Server、inspect 与 Blender 后处理可用（见 [docs/macos-postprocess.md](docs/macos-postprocess.md)）；`rig_character` 返回 `GPU_UNAVAILABLE`
 
-规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)，WSL2 指南见 [docs/wsl.md](docs/wsl.md)，客户端接入见 [docs/clients.md](docs/clients.md)，发布流程见 [docs/releasing.md](docs/releasing.md)。
+规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)，GPU 实机验证见 [docs/gpu-validation.md](docs/gpu-validation.md)，WSL2 指南见 [docs/wsl.md](docs/wsl.md)，客户端接入见 [docs/clients.md](docs/clients.md)，发布流程见 [docs/releasing.md](docs/releasing.md)，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 工具
 

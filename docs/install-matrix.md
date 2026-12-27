@@ -90,7 +90,11 @@ Python **3.11**、Linux x86_64（cp311 wheels 已通过 PyPI / download.pytorch.
 
 ## 实测状态
 
-**尚未在真实 NVIDIA GPU 上实测。** 当前开发机为 Windows 原生 + 无可用 CUDA（GeForce GT 730M / Kepler / 1 GB 显存），无法运行 `install.sh` 的 Linux 后端安装、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试或真实推理。
+**尚未在真实 NVIDIA GPU 上实测。** 当前开发机为 macOS（无 NVIDIA GPU），无法运行 `install.sh` 的 Linux 后端安装、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试或真实推理。
+
+> **一键验收**：在 Linux / WSL2 + NVIDIA 机器上运行 `./scripts/validate_gpu.sh`，会依次执行 doctor → 权重
+> `--check` → GPU 集成测试 → `smoke.sh` → 生成 `workspace/gpu-validation.md`（含下面表格可直接粘贴的一行）。
+> 完整步骤、预期结果与回填方式见 [gpu-validation.md](gpu-validation.md)。
 
 已完成但非 GPU 实测的验证：
 
@@ -103,14 +107,17 @@ Python **3.11**、Linux x86_64（cp311 wheels 已通过 PyPI / download.pytorch.
 |---|---|---|---|---|---|---|
 | 待实测 | Linux/WSL2 + NVIDIA | 待定 | 待定 | `6793c664` | 待实测 | 待实测 |
 
-实测步骤：
+实测步骤（详细说明见 [gpu-validation.md](gpu-validation.md)）：
 
 ```bash
 ./install.sh --with-weights --yes
-.venv/bin/python -m unirigflow.doctor
-.venv/bin/python scripts/fetch_weights.py --check
-UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration.py -m gpu -s
-./scripts/smoke.sh
+./scripts/validate_gpu.sh
+# 等价于分步执行：
+# .venv/bin/python -m unirigflow.doctor
+# .venv/bin/python scripts/fetch_weights.py --check
+# UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration.py -m gpu -s
+# ./scripts/smoke.sh
+# .venv/bin/python scripts/collect_env.py --output workspace/gpu-validation.md
 ```
 
 ## 环境变量速查

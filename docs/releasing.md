@@ -16,6 +16,7 @@ UniRigFlow 的发行包只包含本项目代码（MIT）与随包分发的 Blend
 - `THIRD_PARTY_NOTICES.md` 的固定版本表
 - `docs/install-matrix.md` 的固定上游版本与权重清单
 - `README.md` / `PLAN.md` 中的对应描述
+- `CHANGELOG.md`：把 `[Unreleased]` 整理为 `[0.1.0] - YYYY-MM-DD`（或把 `[Unreleased]` 保留给下一版本并新增该版本小节）
 
 ## 本地构建与校验（不需要凭据）
 
@@ -91,6 +92,7 @@ uv publish dist/*
 ## 发布前检查清单
 
 - [ ] `pyproject.toml` 与 `src/unirigflow/__init__.py` 版本一致
+- [ ] `CHANGELOG.md` 已更新（`.github/release.yml` 提供 GitHub Release 分类）
 - [ ] `THIRD_PARTY_NOTICES.md` 顶部非官方声明与固定版本表已更新
 - [ ] `uv build` + `scripts/check_dist.py` + `scripts/verify_install.py` 通过
 - [ ] `.venv/bin/ruff check .` 与 `.venv/bin/python -m pytest` 通过

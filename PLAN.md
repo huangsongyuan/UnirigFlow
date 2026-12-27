@@ -23,6 +23,7 @@
 ```
 unirigflow/
 ├── README.md                  # 首段非官方声明、硬件要求、客户端接入
+├── CHANGELOG.md               # 变更记录（Keep a Changelog）
 ├── LICENSE                    # MIT（本项目代码）
 ├── THIRD_PARTY_NOTICES.md     # 非官方声明、UniRig MIT、Blender GPL、权重与依赖说明、不分发声明
 ├── CONTRIBUTING.md            # 贡献指南
@@ -32,14 +33,17 @@ unirigflow/
 ├── install.ps1                # Windows：WSL2 引导（-Distro / -InstallWsl / -Run / -NoWeights）
 ├── PLAN.md
 ├── .github/
-│   ├── workflows/ci.yml       # lint + pytest + sdist/wheel 构建校验 + 干净安装 stdio 验证
+│   ├── workflows/ci.yml       # lint + pytest + 打包校验 + 干净安装 stdio 验证 + Windows PowerShell 语法解析
 │   ├── workflows/release.yml  # tag v*：校验版本/打包校验/GitHub Release/可选 PyPI
+│   ├── release.yml            # GitHub Release notes 自动分类配置
 │   ├── ISSUE_TEMPLATE/        # bug_report.yml / feature_request.yml / config.yml
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── scripts/
 │   ├── fetch_weights.py       # M1：HuggingFace 固定 revision 拉取，校验 sha256，带 --yes
 │   ├── check_dist.py          # M3：校验 sdist/wheel 内容与版本，禁止权重/Blender/venv
 │   ├── verify_install.py      # M3：干净安装后验证 doctor 与真实 stdio MCP 子进程
+│   ├── validate_gpu.sh        # GPU 实机一键验收（doctor → 权重 → GPU 测试 → smoke → 报告）
+│   ├── collect_env.py         # 采集 GPU/驱动/torch/spconv/PyG/UniRig/权重/Blender 环境报告
 │   ├── doctor.py              # 薄封装，转调 unirigflow.doctor
 │   └── smoke.sh               # 冒烟脚本
 ├── src/unirigflow/
@@ -66,6 +70,7 @@ unirigflow/
 │   ├── wsl.md                 # WSL2 + NVIDIA 指南与 Windows 客户端接入
 │   ├── clients.md             # 客户端接入（venv / uvx / WSL / macOS）
 │   ├── macos-postprocess.md   # macOS postprocess-only 路径
+│   ├── gpu-validation.md      # Linux/WSL2 + NVIDIA 实机验收步骤与回填
 │   └── releasing.md           # 版本、打包校验、tag 发布与 PyPI trusted publishing
 └── workspace/                 # gitignore，仅 .gitkeep
 ```
@@ -108,6 +113,8 @@ unirigflow/
 
 - CI（ubuntu，无 GPU）：ruff + pytest 单元测试（safety/jobs/config/输出解析）；`uv build` 构建 sdist/wheel +
   `scripts/check_dist.py` 内容校验 + 干净 venv 安装 wheel + `scripts/verify_install.py` 启动真实 stdio 子进程。
+- CI（windows-latest，无 WSL 依赖）：检查 `install.ps1` UTF-8 BOM，并用 Windows PowerShell 5.1 与 PowerShell 7
+  的 AST 解析器验证语法；WSL 实际执行仍待 Windows 实机。
 - 集成测试标记 `@pytest.mark.gpu` / `@pytest.mark.blender`，本地或带 Blender 的容器里手动跑。
 - 端到端冒烟脚本 `scripts/smoke.sh`，用示例模型跑通全链路（真实 GPU 实测待补）。
 

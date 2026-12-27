@@ -27,3 +27,40 @@ jobs:
           uv venv --python 3.12 /tmp/unirigflow-verify
           uv pip install --python /tmp/unirigflow-verify/bin/python dist/*.whl
           /tmp/unirigflow-verify/bin/python scripts/verify_install.py
+
+  windows-script-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify install.ps1 is UTF-8 with BOM
+        shell: powershell
+        run: |
+          $path = Join-Path (Get-Location) "install.ps1"
+          $bytes = [System.IO.File]::ReadAllBytes($path)
+          if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+            Write-Host "install.ps1 must start with a UTF-8 BOM for Windows PowerShell 5.1"
+            exit 1
+          }
+          Write-Host "OK: UTF-8 BOM present"
+      - name: Parse install.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) "install.ps1"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_ }
+            exit 1
+          }
+          Write-Host "OK: install.ps1 parsed by Windows PowerShell 5.1"
+      - name: Parse install.ps1 (PowerShell 7)
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) "install.ps1"), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_ }
+            exit 1
+          }
+          Write-Host "OK: install.ps1 parsed by PowerShell 7"
