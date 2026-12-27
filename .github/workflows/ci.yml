@@ -18,3 +18,12 @@ jobs:
         run: .venv/bin/ruff check .
       - name: Unit tests (no GPU, no Blender)
         run: .venv/bin/python -m pytest
+      - name: Build sdist and wheel
+        run: |
+          uv build --out-dir dist
+          .venv/bin/python scripts/check_dist.py dist
+      - name: Verify clean wheel install over stdio
+        run: |
+          uv venv --python 3.12 /tmp/unirigflow-verify
+          uv pip install --python /tmp/unirigflow-verify/bin/python dist/*.whl
+          /tmp/unirigflow-verify/bin/python scripts/verify_install.py

@@ -15,6 +15,30 @@ def _claude_example():
     return json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["unirigflow"]
 
 
+def test_uvx_example_shape():
+    path = REPO / "config" / "uvx_config.json.example"
+    server = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["unirigflow"]
+    assert server["command"] == "uvx"
+    assert server["args"] == ["--from", "unirigflow", "unirigflow-mcp"]
+    assert set(server["env"]) == {"UNIRIGFLOW_WORKSPACE", "UNIRIGFLOW_RIG_TIMEOUT"}
+    assert server["env"]["UNIRIGFLOW_WORKSPACE"] == "<WORKSPACE>"
+    assert server["env"]["UNIRIGFLOW_RIG_TIMEOUT"] == "1800"
+    # The uvx/uvx config example uses the same env variable names as the repo example.
+    claude = _claude_example()
+    assert set(server["env"]) == set(claude["env"])
+
+
+def test_plugin_manifest_is_thin_and_points_to_repo():
+    manifest = json.loads((REPO / "plugin" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "unirigflow"
+    assert manifest["repository"] == "https://github.com/huangsongyuan/UnirigFlow"
+    assert manifest["mcp"]["transport"] == "stdio"
+    assert manifest["mcp"]["args"] == ["--from", "unirigflow", "unirigflow-mcp"]
+    assert manifest["kind"] == "informational"
+    # No bundled binaries/weights/scripts: only documentation links.
+    assert not any(k in manifest for k in ("files", "scripts", "binaries", "weights"))
+
+
 def test_claude_desktop_example_shape():
     server = _claude_example()
     assert server["args"] == ["-m", "unirigflow.server"]

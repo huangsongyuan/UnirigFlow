@@ -7,7 +7,7 @@
 
 - **是什么**：一个本地 stdio MCP Server + 安装脚本 + Blender 后处理脚本，把 "自动绑定 → 修复 → 导出 Godot 可用 GLB" 做成两个工具调用。
 - **不是什么**：不是 Blender 插件，不是某个客户端的专属插件，不是托管服务，不打包 UniRig 源码/权重/Blender 二进制。
-- **分发形态**：git clone 仓库（带 install 脚本），或 `uvx unirigflow-mcp`（M2 以后，仅启动轻量 Server，重依赖由 install 脚本装到独立 venv）。
+- **分发形态**：git clone 仓库（带 install 脚本），或 `uvx --from unirigflow unirigflow-mcp`（M3，仅启动轻量 Server，重依赖由 install 脚本装到独立 venv；PyPI 实际发布待维护者账号操作）。
 
 ## 2. 架构决策
 
@@ -24,13 +24,22 @@
 unirigflow/
 ├── README.md                  # 首段非官方声明、硬件要求、客户端接入
 ├── LICENSE                    # MIT（本项目代码）
-├── THIRD_PARTY_NOTICES.md     # UniRig MIT、Blender GPL、权重与依赖说明
-├── pyproject.toml             # 包 + console script: unirigflow-mcp
-├── install.sh                 # Linux / WSL2
-├── install.ps1                # Windows：检测后引导 WSL2
+├── THIRD_PARTY_NOTICES.md     # 非官方声明、UniRig MIT、Blender GPL、权重与依赖说明、不分发声明
+├── CONTRIBUTING.md            # 贡献指南
+├── SECURITY.md                # 安全策略与私下报告
+├── pyproject.toml             # 包元数据 + console scripts: unirigflow-mcp / unirigflow-doctor
+├── install.sh                 # Linux / WSL2 / macOS
+├── install.ps1                # Windows：WSL2 引导（-Distro / -InstallWsl / -Run / -NoWeights）
 ├── PLAN.md
+├── .github/
+│   ├── workflows/ci.yml       # lint + pytest + sdist/wheel 构建校验 + 干净安装 stdio 验证
+│   ├── workflows/release.yml  # tag v*：校验版本/打包校验/GitHub Release/可选 PyPI
+│   ├── ISSUE_TEMPLATE/        # bug_report.yml / feature_request.yml / config.yml
+│   └── PULL_REQUEST_TEMPLATE.md
 ├── scripts/
 │   ├── fetch_weights.py       # M1：HuggingFace 固定 revision 拉取，校验 sha256，带 --yes
+│   ├── check_dist.py          # M3：校验 sdist/wheel 内容与版本，禁止权重/Blender/venv
+│   ├── verify_install.py      # M3：干净安装后验证 doctor 与真实 stdio MCP 子进程
 │   ├── doctor.py              # 薄封装，转调 unirigflow.doctor
 │   └── smoke.sh               # 冒烟脚本
 ├── src/unirigflow/
@@ -48,10 +57,16 @@ unirigflow/
 │   └── blender_scripts/fix_rig.py # 导入、root 骨、重命名、权重清理、导出 GLB、报告 JSON（随包分发）
 ├── config/
 │   ├── dsh_patch.yml
-│   └── claude_desktop_config.json.example
+│   ├── claude_desktop_config.json.example
+│   └── uvx_config.json.example  # M3：PyPI / uvx 轻量 Server 配置
+├── plugin/manifest.json       # M3：可选信息性薄清单（仅指向仓库/文档，不含代码）
 ├── tests/                     # 单元测试（无 GPU）；gpu/blender 标记的集成测试
-├── docs/install-matrix.md
-├── docs/wsl.md                # WSL2 + NVIDIA 指南与 Windows 客户端接入
+├── docs/
+│   ├── install-matrix.md
+│   ├── wsl.md                 # WSL2 + NVIDIA 指南与 Windows 客户端接入
+│   ├── clients.md             # 客户端接入（venv / uvx / WSL / macOS）
+│   ├── macos-postprocess.md   # macOS postprocess-only 路径
+│   └── releasing.md           # 版本、打包校验、tag 发布与 PyPI trusted publishing
 └── workspace/                 # gitignore，仅 .gitkeep
 ```
 
@@ -86,22 +101,23 @@ unirigflow/
 - **M0 骨架（无 GPU 可验证）✅ 完成**：仓库骨架、LICENSE/THIRD_PARTY_NOTICES、README 声明、config 示例、`safety.py`+`config.py`+`jobs.py` 与单元测试、Server 能启动并在后端缺失时给出清晰错误、ruff CI。
 - **M1 首个可用版本（实现完成；真实 NVIDIA GPU 端到端实测待补）**（交接清单见 docs/m1-todo.md）：固定 UniRig commit / HF revision 与权重 sha256、`scripts/fetch_weights.py`、`install.sh` 的 UniRig 独立 venv 与 CUDA 依赖矩阵、固定 commit 源码 checkout、5 阶段 `rig_character`、示例模型 `scripts/make_sample.py`、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试与文档均已实现；验收标准为在 Linux/WSL2 + NVIDIA 端到端跑通 `install.sh → fetch_weights → rig_character → postprocess_rig → GLB`，并把实测组合回填 `docs/install-matrix.md`（当前开发机为 Windows 原生，无可用 CUDA，尚未实测）。
 - **M2 健壮性（无 GPU 可验证项已完成并测试；WSL 实机 / 真实 GPU 复核随 M1 待补）**：job 模式 + progress（同步调用 MCP progress 通知，job 记录保存 progress）、GPU 串行锁（`heavy.lock`）、超时/取消、`doctor.py`（新增日志/job 保留状态）、WSL 指南（`docs/wsl.md`）、DSH / Claude Desktop 配置片段用真实 stdio 子进程测试、日志与 job 记录轮转（数量 + 天数上限）。
-- **M3 分发与社区**：PyPI 发布（`uvx unirigflow-mcp`）、`install.ps1` 的 WSL 引导、GitHub Release（不含权重与 Blender）、CONTRIBUTING、issue 模板、macOS postprocess-only 路径、可选薄插件 manifest（仅指向仓库）。
+- **M3 分发与社区（无账号/硬件可验证项已完成；PyPI 实际发布与 tag Release 待维护者操作）**：包元数据与 sdist/wheel 内容校验（`scripts/check_dist.py`）、干净安装后真实 stdio 验证（`scripts/verify_install.py`）、CI 打包校验步骤、`release.yml`（校验 tag 与版本一致、GitHub Release 仅 wheel/sdist、可选 PyPI trusted publishing 由 `PUBLISH_TO_PYPI=true` 控制）、`docs/releasing.md`、`install.ps1` WSL 引导（`-Distro` / `-InstallWsl` / `-Run` / `-NoWeights`，`wslpath`、检测发行版、可选直接运行 `install.sh`）、`CONTRIBUTING.md` / `SECURITY.md` / issue 表单 / PR 模板、`docs/clients.md` + `config/uvx_config.json.example`、`docs/macos-postprocess.md`、可选信息性 `plugin/manifest.json`（仅指向仓库）。PyPI 包发布与 `v*` release 需维护者账号（见 docs/releasing.md）；`install.ps1` / WSL 实机与真实 GPU 验证仍待对应环境。
 - **明确不做**：原生 Windows CUDA、FBX 专属优化、自动 LOD、Godot 工程导入测试。
 
 ## 7. 测试与 CI
 
-- CI（ubuntu，无 GPU）：ruff + pytest 单元测试（safety/jobs/config/输出解析）。
+- CI（ubuntu，无 GPU）：ruff + pytest 单元测试（safety/jobs/config/输出解析）；`uv build` 构建 sdist/wheel +
+  `scripts/check_dist.py` 内容校验 + 干净 venv 安装 wheel + `scripts/verify_install.py` 启动真实 stdio 子进程。
 - 集成测试标记 `@pytest.mark.gpu` / `@pytest.mark.blender`，本地或带 Blender 的容器里手动跑。
-- M1 结束前必须有：一个端到端冒烟脚本 `scripts/smoke.sh`，用示例模型跑通全链路。
+- 端到端冒烟脚本 `scripts/smoke.sh`，用示例模型跑通全链路（真实 GPU 实测待补）。
 
 ## 8. 许可与合规检查清单
 
-- [ ] LICENSE = MIT，版权人 "UniRigFlow contributors"
-- [ ] THIRD_PARTY_NOTICES.md 列 UniRig（MIT + commit 链接）、Blender（GPL-2.1+，未分发、仅子进程调用）、权重（不随仓库分发，商用自评）、主要依赖许可
-- [ ] README 顶部显眼声明非官方、无关联
-- [ ] 仓库 .gitignore 排除 workspace 产物、权重、venv
-- [ ] 不打包、不镜像任何模型权重文件
+- [x] LICENSE = MIT，版权人 "UniRigFlow contributors"
+- [x] THIRD_PARTY_NOTICES.md 列 UniRig（MIT + commit 链接）、Blender（GPL-2.1+，未分发、仅子进程调用）、权重（不随仓库分发，商用自评）、主要依赖许可、固定版本表与不分发声明
+- [x] README 顶部显眼声明非官方、无关联
+- [x] 仓库 .gitignore 排除 workspace 产物、权重、venv
+- [x] 不打包、不镜像任何模型权重文件（`scripts/check_dist.py` 在 CI/发布中校验）
 
 ## 9. 环境变量
 

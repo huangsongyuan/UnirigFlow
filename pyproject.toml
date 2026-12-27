@@ -9,13 +9,22 @@ description = "Unofficial MCP orchestration layer: UniRig auto-rigging + Blender
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "UniRigFlow contributors" }]
 keywords = ["mcp", "unirig", "blender", "rigging", "godot", "glb"]
 classifiers = [
-  "Programming Language :: Python :: 3",
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
   "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
   "Operating System :: OS Independent",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Graphics :: 3D Modeling",
 ]
 dependencies = [
   "fastmcp>=2.10,<4",
@@ -27,6 +36,15 @@ dev = [
   "pytest>=8",
   "ruff>=0.6",
 ]
+
+[project.urls]
+Homepage = "https://github.com/huangsongyuan/UnirigFlow"
+Documentation = "https://github.com/huangsongyuan/UnirigFlow#readme"
+Repository = "https://github.com/huangsongyuan/UnirigFlow"
+Issues = "https://github.com/huangsongyuan/UnirigFlow/issues"
+Changelog = "https://github.com/huangsongyuan/UnirigFlow/releases"
+Contributing = "https://github.com/huangsongyuan/UnirigFlow/blob/main/CONTRIBUTING.md"
+Security = "https://github.com/huangsongyuan/UnirigFlow/blob/main/SECURITY.md"
 
 [project.scripts]
 unirigflow-mcp = "unirigflow.server:main"

@@ -4,7 +4,7 @@
 
 把 **UniRig 自动绑定** 和 **Blender 绑定后处理** 串成一条 stdio MCP 流水线：任何支持 MCP 的客户端（Claude Desktop、Happen、DeepSeek Harness 等）挂载后，都能让 Agent 调用 `rig_character` → `postprocess_rig` → 得到 Godot 可用的 GLB。
 
-## 当前状态：M2 健壮性已实现（真实 GPU 端到端实测待补）
+## 当前状态：M3 分发与社区已实现（PyPI 实际发布与真实 GPU 端到端实测待补）
 
 - ✅ 轻量 MCP Server（fastmcp，stdio），工具：`rig_character` / `postprocess_rig` / `inspect_rig` / `get_job` / `list_jobs` / `cancel_job`
 - ✅ workspace 路径白名单（含 symlink 逃逸防护）、输出名清理、子进程封装（无 shell、最小 env、超时、取消、进程组强杀、日志截断）
@@ -22,10 +22,20 @@
   - GPU 串行锁：所有 `rig_character` / `postprocess_rig` 先获取 `<data_dir>/locks/heavy.lock`（跨进程），等待时响应取消；超时由 `UNIRIGFLOW_RIG_TIMEOUT` / `UNIRIGFLOW_POST_TIMEOUT` 控制
   - 日志与 job 轮转：自动清理超过保留数量/天数的 rig 日志与 job 记录（默认 50 个 / 200 条、14 天，可配置）；`doctor` 输出当前数量与保留策略
   - 客户端接入配置（`config/claude_desktop_config.json.example` 的 command/args、`config/dsh_patch.yml`）已用真实 stdio 子进程测试；WSL2 + NVIDIA 完整流程见 [docs/wsl.md](docs/wsl.md)
-- ⏳ **待真实 GPU 验证**：开发机为 macOS（无 NVIDIA GPU）；未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
-- macOS / 无 GPU：Server、inspect 与 Blender 后处理可用；`rig_character` 返回 `GPU_UNAVAILABLE`
+- ✅ M3 分发与社区：
+  - 打包元数据（`project.urls`、classifiers、随包附带 `LICENSE` / `THIRD_PARTY_NOTICES.md`）；`uv build` 生成 sdist + wheel，CI 会构建、用 `scripts/check_dist.py` 校验内容（不含权重/Blender/venv），再在干净 venv 安装 wheel 并用 `scripts/verify_install.py` 启动真实 stdio 子进程调用工具
+  - `.github/workflows/release.yml`：推送 `v*` tag 时校验版本、跑 lint/测试/打包校验、创建只含 wheel + sdist 的 GitHub Release；可选 PyPI trusted publishing（`PUBLISH_TO_PYPI=true`）；流程见 [docs/releasing.md](docs/releasing.md)
+  - 客户端接入文档 [docs/clients.md](docs/clients.md)、uvx 配置示例 [config/uvx_config.json.example](config/uvx_config.json.example)、信息性薄清单 `plugin/manifest.json`
+  - macOS postprocess-only 路径：[docs/macos-postprocess.md](docs/macos-postprocess.md)
+  - `install.ps1` 重写为 WSL2 引导（`-Distro` / `-InstallWsl` / `-Run` / `-NoWeights`，`wslpath` 转换路径）
+  - 社区文件：`CONTRIBUTING.md`、`SECURITY.md`、issue 表单模板、PR 模板
+- ⏳ **待办（需要账号或硬件）**：
+  - PyPI 实际发布与 `v*` tag 的 GitHub Release 需要维护者账号配置（Trusted Publisher / 手动 `uv publish`），当前仓库只包含配置、工作流与本地校验，PyPI 上可能尚未有包；发布前可先用仓库 venv 或本地构建的 wheel
+  - 真实 GPU 端到端验证：未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
+  - `install.ps1` 未在 Windows 实机执行（本机无 `pwsh`）；`docs/wsl.md` 的 Windows + WSL2 实机复核同样待补
+- macOS / 无 GPU：Server、inspect 与 Blender 后处理可用（见 [docs/macos-postprocess.md](docs/macos-postprocess.md)）；`rig_character` 返回 `GPU_UNAVAILABLE`
 
-规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)，WSL2 指南见 [docs/wsl.md](docs/wsl.md)。
+规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)，WSL2 指南见 [docs/wsl.md](docs/wsl.md)，客户端接入见 [docs/clients.md](docs/clients.md)，发布流程见 [docs/releasing.md](docs/releasing.md)。
 
 ## 工具
 
@@ -40,9 +50,21 @@
 
 ## 快速开始
 
+### 仅轻量 MCP Server（PyPI / uvx，发布后）
+
+```bash
+uvx --from unirigflow unirigflow-mcp
+uvx --from unirigflow unirigflow-doctor
+```
+
+PyPI 包 / `uvx` 只包含轻量 Server（fastmcp/pydantic）与随包的 Blender 后处理脚本 / UniRig 配置，**不包含**
+UniRig 独立 venv、固定 commit 源码、模型权重或 Blender。完整流水线仍按下节用仓库 `install.sh` 安装后端；
+macOS 仅后处理见 [docs/macos-postprocess.md](docs/macos-postprocess.md)。若 PyPI 尚未发布，可先从
+GitHub Release 下载 wheel（`pip install unirigflow-*.whl`）或直接使用仓库 venv。
+
 ### Linux / WSL2 + NVIDIA GPU（完整流水线）
 
-要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。Windows 用户请先看 [docs/wsl.md](docs/wsl.md)。
+要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。Windows 用户可先运行 `.\install.ps1 -Run`（`-InstallWsl` 可引导安装 WSL），并阅读 [docs/wsl.md](docs/wsl.md)。
 
 ```bash
 ./install.sh --with-weights --yes   # Server venv + UniRig 独立 venv + 固定 commit 源码 + 权重（约 5.5 GiB）
@@ -61,8 +83,10 @@ UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration
 
 ### 开发 / macOS 仅后处理
 
+完整 macOS 路径（含 uvx 不克隆方式、Blender 安装、端到端示例）见 [docs/macos-postprocess.md](docs/macos-postprocess.md)。
+
 ```bash
-./install.sh                 # 建轻量 Server venv（有 NVIDIA GPU 时同时装 UniRig 后端）
+./install.sh                 # 建轻量 Server venv（macOS 跳过 UniRig 后端；有 NVIDIA GPU 时同时装 UniRig 后端）
 .venv/bin/unirigflow-doctor  # 环境体检
 .venv/bin/unirigflow-mcp     # 启动 stdio MCP Server
 .venv/bin/python -m pytest   # 单元测试；Blender/GPU 集成测试缺失环境时自动跳过
@@ -88,9 +112,11 @@ UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration
 
 - DeepSeek Harness：见 `config/dsh_patch.yml`
 - Claude Desktop：见 `config/claude_desktop_config.json.example`
+- PyPI / uvx（只启动轻量 Server）：见 `config/uvx_config.json.example`
+- 完整客户端说明（含 Claude Desktop / DSH / 通用 stdio）：见 [docs/clients.md](docs/clients.md)
 - WSL2（Windows 客户端连 WSL 内 Server）：见 `docs/wsl.md`
 - 上述客户端片段的 `command/args/env` 已通过真实 stdio 子进程测试（`tests/test_client_configs.py`）
-- 用 `uvx --from . unirigflow-mcp` 或安装后的 `unirigflow-mcp` 命令同样可用。
+- 用 `uvx --from . unirigflow-mcp`、安装后的 `unirigflow-mcp`，或发布后 `uvx --from unirigflow unirigflow-mcp` 同样可用。
 
 ## 环境变量
 
@@ -116,4 +142,5 @@ UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration
 ## 硬件与许可
 
 - `rig_character` 需要 NVIDIA CUDA GPU（Linux / WSL2）；Windows 原生与 Apple Silicon 不提供绑定推理。
-- 本仓库代码 MIT；UniRig（MIT）、Blender（GPL，仅子进程调用，不打包）、模型权重（不随仓库分发，按固定 revision 拉取）见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 本仓库代码 MIT；UniRig（MIT）、Blender（GPL，仅子进程调用，不打包）、模型权重（不随仓库或发行包分发，按固定 revision 拉取）见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 发布与版本流程见 [docs/releasing.md](docs/releasing.md)；贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。

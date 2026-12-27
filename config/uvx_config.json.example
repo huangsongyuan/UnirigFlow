@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "unirigflow": {
+      "command": "uvx",
+      "args": ["--from", "unirigflow", "unirigflow-mcp"],
+      "env": {
+        "UNIRIGFLOW_WORKSPACE": "<WORKSPACE>",
+        "UNIRIGFLOW_RIG_TIMEOUT": "1800"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "unirigflow",
+  "displayName": "UniRigFlow",
+  "version": "0.1.0",
+  "description": "Unofficial MCP orchestration layer: UniRig auto-rigging + Blender rig post-processing. Local stdio server; no bundled models, weights or Blender binary.",
+  "homepage": "https://github.com/huangsongyuan/UnirigFlow",
+  "repository": "https://github.com/huangsongyuan/UnirigFlow",
+  "documentation": "https://github.com/huangsongyuan/UnirigFlow/blob/main/docs/clients.md",
+  "license": "MIT",
+  "kind": "informational",
+  "mcp": {
+    "transport": "stdio",
+    "command": "uvx",
+    "args": ["--from", "unirigflow", "unirigflow-mcp"],
+    "configExample": "https://github.com/huangsongyuan/UnirigFlow/blob/main/config/uvx_config.json.example"
+  },
+  "install": {
+    "fullPipeline": "https://github.com/huangsongyuan/UnirigFlow#quick-start",
+    "wsl": "https://github.com/huangsongyuan/UnirigFlow/blob/main/docs/wsl.md",
+    "macosPostprocess": "https://github.com/huangsongyuan/UnirigFlow/blob/main/docs/macos-postprocess.md"
+  }
+}
