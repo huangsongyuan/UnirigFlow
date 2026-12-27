@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -31,6 +32,15 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
     )
     values.update(overrides)
     return Settings(**values)
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.environ.get("UNIRIGFLOW_RUN_GPU_TESTS") == "1":
+        return
+    skip_gpu = pytest.mark.skip(reason="GPU test skipped by default; set UNIRIGFLOW_RUN_GPU_TESTS=1 to run")
+    for item in items:
+        if "gpu" in item.keywords:
+            item.add_marker(skip_gpu)
 
 
 @pytest.fixture

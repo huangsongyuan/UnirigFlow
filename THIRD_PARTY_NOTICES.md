@@ -1,14 +1,108 @@
-# Third-Party Notices
+# UniRigFlow
 
-UniRigFlow 只包含本项目的编排代码（MIT）。以下组件**不随本仓库分发**，由使用者按各自许可自行获取和使用。
+> **非官方声明**：UniRigFlow 是第三方编排层，与 VAST-AI（UniRig）、Blender Foundation、DeepSeek 均无关联，也未获其背书。模型权重的商用许可请自行阅读模型卡评估；使用本项目产生的一切风险由使用者自行承担。
 
-| 组件 | 许可 | 与本项目的关系 | 使用者需要做什么 |
-|---|---|---|---|
-| [UniRig](https://github.com/VAST-AI-Research/UniRig) | MIT | 安装脚本克隆到缓存目录（固定 commit），子进程调用 | 保留其版权声明，遵守 MIT |
-| [Blender](https://www.blender.org/) | GPL-2.1-or-later | **不打包、不链接**，仅通过 `blender --background --python` 子进程调用 | 自行安装 Blender；如再分发 Blender 二进制须遵守 GPL |
-| UniRig 模型权重（HuggingFace） | 见模型卡 | **不随仓库分发**，由 `scripts/fetch_weights.py` 按固定 revision 拉取 | 自行阅读模型卡，确认商用许可与合规 |
-| spconv / torch_scatter / flash-attn / PyTorch 等 Python 依赖 | 各自许可 | 由 install 脚本安装到独立 venv，不随仓库分发 | 遵守各自许可 |
+把 **UniRig 自动绑定** 和 **Blender 绑定后处理** 串成一条 stdio MCP 流水线：任何支持 MCP 的客户端（Claude Desktop、Happen、DeepSeek Harness 等）挂载后，都能让 Agent 调用 `rig_character` → `postprocess_rig` → 得到 Godot 可用的 GLB。
 
-## 非官方声明
+## 当前状态：M1 已实现（真实 GPU 实测待补）
 
-UniRigFlow 是第三方编排层，与 VAST-AI（UniRig）、Blender Foundation、DeepSeek 均无关联，也未获其背书。使用本项目产生的任何模型、资产及商用风险由使用者自行评估。
+- ✅ 轻量 MCP Server（fastmcp，stdio），工具：`rig_character` / `postprocess_rig` / `inspect_rig` / `get_job` / `list_jobs` / `cancel_job`
+- ✅ workspace 路径白名单（含 symlink 逃逸防护）、输出名清理、子进程封装（无 shell、最小 env、超时、取消、进程组强杀、日志截断）
+- ✅ job 记录与单 worker 队列 + 跨进程文件锁（`rig_character(job=true)` → `get_job` / `cancel_job`）
+- ✅ Blender 后处理脚本 `src/unirigflow/blender_scripts/fix_rig.py`（导入、单一 root 骨、骨骼改名并同步顶点组、权重归一/阈值/影响数上限/空组清理、导出 GLB、报告 JSON）——在 macOS + Blender 5.2.2 上实测通过
+- ✅ `inspect_rig`：纯 Python 解析 GLB（无需 Blender），给出骨骼数、root 骨、最大权重影响数、未加权顶点、越界关节引用
+- ✅ M1：
+  - 固定 UniRig commit `6793c664`、HuggingFace revision `36842e2b`、OPT `facebook/opt-350m` revision `08ab08cc`
+  - `scripts/fetch_weights.py`：固定 revision 下载 → size + sha256 校验 → 离线 HF 缓存（`<data_dir>/models/hf`），支持 `--yes`、`--check`、`HF_ENDPOINT`
+  - `install.sh`：UniRig 独立 venv（Python 3.11 + 按驱动 CUDA 选择的 torch/spconv/PyG 矩阵）、固定 commit 源码 checkout、可选 `--with-flash-attn`（默认不装，失败不致命）、`--with-weights`
+  - `rig_character`：真实 5 阶段 UniRig 推理（extract → 骨架预测 → extract → 蒙皮预测 → merge），临时文件 + 原子替换输出 `workspace/out/<name>_rigged.glb`，附日志、超时/取消与失败提示
+  - `scripts/make_sample.py` 示例模型生成器、`scripts/smoke.sh` 端到端冒烟、`@pytest.mark.gpu` 集成测试（默认跳过）
+- ⏳ **待真实 GPU 验证**：当前开发机为 Windows 原生（无可用 CUDA），未在 Linux/WSL2 + NVIDIA 上实跑 `install.sh`、`smoke.sh`、GPU 集成测试与真实推理；实测矩阵与结果见 [docs/install-matrix.md](docs/install-matrix.md)
+- macOS / 无 GPU：Server、inspect 与 Blender 后处理可用；`rig_character` 返回 `GPU_UNAVAILABLE`
+
+规划见 [PLAN.md](PLAN.md)，安装决策、固定版本与依赖矩阵见 [docs/install-matrix.md](docs/install-matrix.md)。
+
+## 工具
+
+| 工具 | 作用 | 状态 |
+|---|---|---|
+| `rig_character(model_path, output_name?, seed?, job?)` | 调用 UniRig 推理，输出 `workspace/out/<name>_rigged.glb` | M1 已实现（需 Linux/WSL2 + NVIDIA + 已安装后端与权重） |
+| `postprocess_rig(rigged_path, output_name?, options?)` | `blender --background --python fix_rig.py`，输出 `workspace/out/<name>_godot.glb` + 报告 | 可用（需本机 Blender） |
+| `inspect_rig(glb_path)` | 只读检查：骨骼数、root 骨、最大权重影响、未加权顶点、问题列表 | 可用 |
+| `get_job(job_id)` / `cancel_job(job_id)` | 长任务状态 / 取消 | 可用 |
+
+所有路径都必须在 `UNIRIGFLOW_WORKSPACE`（默认 `<repo>/workspace`）内，且输入扩展名限定为 `.glb/.gltf/.obj/.fbx`。
+
+## 快速开始
+
+### Linux / WSL2 + NVIDIA GPU（完整流水线）
+
+要求：NVIDIA 驱动支持的 CUDA ≥ 11.8（WSL2 需 GPU 透传，`nvidia-smi` 可用）、显存 ≥ 8 GB、Python 3.11（或 `uv`）、git；后处理需要 Blender 4.2+。
+
+```bash
+./install.sh --with-weights --yes   # Server venv + UniRig 独立 venv + 固定 commit 源码 + 权重（约 5.5 GiB）
+.venv/bin/unirigflow-doctor         # 环境体检（gpu / blender / commit / weights）
+.venv/bin/python scripts/fetch_weights.py --check   # 仅校验权重 sha256
+./scripts/smoke.sh                  # 示例模型跑 rig_character → postprocess_rig → inspect_rig
+UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration.py -m gpu -s
+.venv/bin/unirigflow-mcp            # 启动 stdio MCP Server
+```
+
+- 视频/网络受限时可先 `HF_ENDPOINT=https://hf-mirror.com ./install.sh --with-weights --yes`，或先安装再运行
+  `HF_ENDPOINT=https://hf-mirror.com .venv/bin/python scripts/fetch_weights.py --yes`。
+- `--with-flash-attn` 仅在需要时尝试（需 nvcc，编译较慢）；默认不装，运行时使用内置 PyTorch MHA 兼容实现。
+- 无头环境蒙皮体素化报 OpenGL/EGL 错误时，可试 `UNIRIGFLOW_SKIN_BACKEND=open3d`。
+- 依赖安装失败不会破坏轻量 Server venv，可修复后重跑 `./install.sh`；后端未就绪时可 `SMOKE_ALLOW_SKIP=1 ./scripts/smoke.sh` 仅跑 doctor。
+
+### 开发 / macOS 仅后处理
+
+```bash
+./install.sh                 # 建轻量 Server venv（有 NVIDIA GPU 时同时装 UniRig 后端）
+.venv/bin/unirigflow-doctor  # 环境体检
+.venv/bin/unirigflow-mcp     # 启动 stdio MCP Server
+.venv/bin/python -m pytest   # 单元测试；Blender/GPU 集成测试缺失环境时自动跳过
+.venv/bin/python scripts/make_sample.py   # 生成示例未绑定模型 workspace/sample.glb
+```
+
+客户端接入（把 <REPO> 换成本仓库的绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "unirigflow": {
+      "command": "<REPO>/.venv/bin/python",
+      "args": ["-m", "unirigflow.server"],
+      "env": {
+        "UNIRIGFLOW_WORKSPACE": "<REPO>/workspace",
+        "UNIRIGFLOW_RIG_TIMEOUT": "1800"
+      }
+    }
+  }
+}
+```
+
+- DeepSeek Harness：见 `config/dsh_patch.yml`
+- Claude Desktop：见 `config/claude_desktop_config.json.example`
+- 用 `uvx --from . unirigflow-mcp` 或安装后的 `unirigflow-mcp` 命令同样可用。
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `UNIRIGFLOW_WORKSPACE` | 仓库内 `workspace/`，否则 `~/UniRigFlow/workspace` | 路径白名单根目录 |
+| `UNIRIGFLOW_DATA_DIR` | `~/.local/share/unirigflow` | UniRig venv、源码、权重、日志、job 状态 |
+| `UNIRIGFLOW_BLENDER` | 自动探测 | Blender 可执行文件路径 |
+| `UNIRIGFLOW_UNIRIG_PYTHON` | `<DATA_DIR>/unirig-venv/bin/python` | UniRig 独立 venv 的解释器 |
+| `UNIRIGFLOW_RIG_TIMEOUT` | `1800` | rig_character 总超时（秒，覆盖全部 5 阶段） |
+| `UNIRIGFLOW_POST_TIMEOUT` | `600` | postprocess_rig 超时（秒） |
+| `UNIRIGFLOW_INSPECT_TIMEOUT` | `120` | inspect_rig 子进程超时（秒） |
+| `UNIRIGFLOW_MAX_INPUT_MB` | `200` | 输入文件大小上限 |
+| `UNIRIGFLOW_SKIN_BACKEND` | `pyrender` | 蒙皮体素化后端：`pyrender` 或 `open3d` |
+| `HF_ENDPOINT` | `https://huggingface.co` | 仅 `fetch_weights.py` 下载端点（如 `https://hf-mirror.com`） |
+| `UNIRIGFLOW_RUN_GPU_TESTS` | 未设置 | 设为 `1` 才运行 `@pytest.mark.gpu` 测试 |
+| `SMOKE_ALLOW_SKIP` | `0` | 设为 `1` 时 `smoke.sh` 在后端未就绪时只跑 doctor 并成功退出 |
+
+## 硬件与许可
+
+- `rig_character` 需要 NVIDIA CUDA GPU（Linux / WSL2）；Windows 原生与 Apple Silicon 不提供绑定推理。
+- 本仓库代码 MIT；UniRig（MIT）、Blender（GPL，仅子进程调用，不打包）、模型权重（不随仓库分发，按固定 revision 拉取）见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

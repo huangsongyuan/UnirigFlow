@@ -60,22 +60,37 @@ def _gpu_info() -> dict[str, Any]:
 def collect(settings: Settings) -> dict[str, Any]:
     blender = _blender_info(settings)
     unirig_status = unirig.backend_status(settings)
-    unirig_ready = bool(unirig_status["python_exists"] and unirig_status["repo_exists"]) and bool(unirig.UNIRIG_COMMIT)
+    gpu_runtime = unirig.gpu_status()
+    unirig_ready = bool(
+        unirig_status["python_exists"]
+        and unirig_status["repo_exists"]
+        and unirig_status["commit_ok"]
+        and unirig_status["weights_present"]
+    )
     gpu = _gpu_info()
-    models_ready = settings.models_dir.is_dir() and any(settings.models_dir.iterdir())
+    weights_ready = bool(unirig_status["weights_present"])
     warnings: list[str] = []
 
     workspace_ok = settings.workspace.is_dir() and os.access(settings.workspace, os.W_OK)
     if not workspace_ok:
         warnings.append(f"workspace 不可写或不存在: {settings.workspace}")
     if blender["path"] is None:
-        warnings.append("未找到 Blender：postprocess_rig / rig_character 不可用（设置 UNIRIGFLOW_BLENDER 或安装 Blender 4.2+）")
-    if not gpu["nvidia_smi"]:
-        warnings.append("未检测到 NVIDIA GPU（nvidia-smi）：rig_character 不可用")
-    if not unirig_ready:
-        warnings.append("UniRig 后端未安装（M1 提供安装脚本与权重拉取）：rig_character 不可用")
-    if not models_ready:
-        warnings.append(f"模型权重目录为空: {settings.models_dir}")
+        warnings.append("未找到 Blender：postprocess_rig 不可用（设置 UNIRIGFLOW_BLENDER 或安装 Blender 4.2+）")
+    if not gpu_runtime["available"]:
+        warnings.append(f"{gpu_runtime['reason']}：rig_character 不可用")
+    if not unirig_status["python_exists"] or not unirig_status["repo_exists"]:
+        warnings.append("UniRig 后端未安装：在 Linux/WSL2 + NVIDIA GPU 上运行 ./install.sh；rig_character 不可用")
+    elif not unirig_status["commit_ok"]:
+        warnings.append(
+            f"UniRig 源码版本与固定 commit 不一致（期望 {unirig.UNIRIG_COMMIT[:12]}，"
+            f"已装 {unirig_status['commit_installed'] or '未知'}）：重新运行 ./install.sh"
+        )
+    elif not weights_ready:
+        warnings.append(
+            "UniRig 模型权重缺失（"
+            + ", ".join(unirig_status["weights_missing"])
+            + "）：运行 .venv/bin/python scripts/fetch_weights.py --yes"
+        )
 
     return {
         "version": __version__,
@@ -84,25 +99,37 @@ def collect(settings: Settings) -> dict[str, Any]:
         "workspace": {"path": str(settings.workspace), "ok": workspace_ok},
         "data_dir": str(settings.data_dir),
         "blender": blender,
-        "gpu": gpu,
-        "unirig": {**unirig_status, "commit_pinned": unirig.UNIRIG_COMMIT, "weights_dir": str(settings.models_dir), "weights_present": models_ready},
+        "gpu": {**gpu, "runtime": gpu_runtime},
+        "unirig": {
+            **unirig_status,
+            "commit_pinned": unirig.UNIRIG_COMMIT,
+            "weights_dir": str(settings.models_dir),
+            "weights_present": weights_ready,
+        },
         "modes": {
             "inspect_rig": True,
             "postprocess_rig": blender["path"] is not None and bool(blender["script_exists"]),
-            "rig_character": unirig_ready and bool(gpu["nvidia_smi"]),
+            "rig_character": unirig_ready and bool(gpu_runtime["available"]),
         },
         "warnings": warnings,
     }
 
 
 def render_text(info: dict[str, Any]) -> str:
+    u = info["unirig"]
+    unirig_ready = bool(
+        u["python_exists"] and u["repo_exists"] and u.get("commit_ok", False) and u.get("weights_present", False)
+    )
+    weights_text = "present" if u.get("weights_present") else f"missing {len(u.get('weights_missing', []))}"
     lines = [
         f"UniRigFlow {info['version']}  ·  Python {info['python']}  ·  {info['platform']}",
         f"  workspace : {info['workspace']['path']} ({'ok' if info['workspace']['ok'] else 'NOT WRITABLE'})",
         f"  data dir  : {info['data_dir']}",
         f"  blender   : {info['blender']['path'] or '未找到'}" + (f"  [{info['blender']['version']}]" if info["blender"]["version"] else ""),
         f"  gpu       : {', '.join(info['gpu']['gpus']) or '未检测到 NVIDIA GPU'}",
-        f"  unirig    : {'ready' if info['unirig']['python_exists'] and info['unirig']['repo_exists'] else 'not installed'}  ({info['unirig']['python']})",
+        f"  unirig    : {'ready' if unirig_ready else 'not ready'}  ({u['python']})",
+        f"  commit    : installed={u.get('commit_installed') or '未安装'}  pinned={u.get('commit_pinned') or '未固定'}",
+        f"  weights   : {weights_text}  ({u.get('weights_dir', '')})",
         "  tools     : " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in info["modes"].items()),
     ]
     if info["warnings"]:

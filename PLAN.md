@@ -81,7 +81,7 @@ unirigflow/
 ## 6. 里程碑
 
 - **M0 骨架（无 GPU 可验证）✅ 完成**：仓库骨架、LICENSE/THIRD_PARTY_NOTICES、README 声明、config 示例、`safety.py`+`config.py`+`jobs.py` 与单元测试、Server 能启动并在后端缺失时给出清晰错误、ruff CI。
-- **M1 首个可用版本**（交接清单见 docs/m1-todo.md）：Linux/WSL2 + NVIDIA 端到端跑通 `install.sh → fetch_weights → rig_character → postprocess_rig → GLB`；一个示例模型与演示；`inspect_rig` 基础版。
+- **M1 首个可用版本（实现完成；真实 NVIDIA GPU 端到端实测待补）**（交接清单见 docs/m1-todo.md）：固定 UniRig commit / HF revision 与权重 sha256、`scripts/fetch_weights.py`、`install.sh` 的 UniRig 独立 venv 与 CUDA 依赖矩阵、固定 commit 源码 checkout、5 阶段 `rig_character`、示例模型 `scripts/make_sample.py`、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试与文档均已实现；验收标准为在 Linux/WSL2 + NVIDIA 端到端跑通 `install.sh → fetch_weights → rig_character → postprocess_rig → GLB`，并把实测组合回填 `docs/install-matrix.md`（当前开发机为 Windows 原生，无可用 CUDA，尚未实测）。
 - **M2 健壮性**：job 模式 + progress、GPU 锁、超时/取消、`doctor.py`、WSL 指南、DSH / Claude Desktop 配置实测、日志轮转。
 - **M3 分发与社区**：PyPI 发布（`uvx unirigflow-mcp`）、`install.ps1` 的 WSL 引导、GitHub Release（不含权重与 Blender）、CONTRIBUTING、issue 模板、macOS postprocess-only 路径、可选薄插件 manifest（仅指向仓库）。
 - **明确不做**：原生 Windows CUDA、FBX 专属优化、自动 LOD、Godot 工程导入测试。
@@ -107,5 +107,10 @@ unirigflow/
 | `UNIRIGFLOW_WORKSPACE` | checkout 时 `<repo>/workspace`，否则 `~/UniRigFlow/workspace` | 路径白名单根 |
 | `UNIRIGFLOW_BLENDER` | 自动探测 | blender 可执行文件 |
 | `UNIRIGFLOW_DATA_DIR` | `~/.local/share/unirigflow` | venv、权重、日志、job 状态 |
-| `UNIRIGFLOW_RIG_TIMEOUT` | 1800 | 秒 |
+| `UNIRIGFLOW_RIG_TIMEOUT` | 1800 | 秒（覆盖 UniRig 全部 5 阶段） |
 | `UNIRIGFLOW_POST_TIMEOUT` | 600 | 秒 |
+| `UNIRIGFLOW_INSPECT_TIMEOUT` | 120 | 秒 |
+| `UNIRIGFLOW_SKIN_BACKEND` | `pyrender` | 蒙皮体素化后端：`pyrender` 或 `open3d` |
+| `HF_ENDPOINT` | `https://huggingface.co` | 仅 `fetch_weights.py` 下载端点（如 `https://hf-mirror.com`） |
+| `UNIRIGFLOW_RUN_GPU_TESTS` | 未设置 | 设为 `1` 才运行 `@pytest.mark.gpu` 测试 |
+| `SMOKE_ALLOW_SKIP` | `0` | 设为 `1` 时 `smoke.sh` 在后端未就绪时只跑 doctor 并成功退出 |

@@ -69,11 +69,27 @@ def test_inspect_rejects_paths_outside_workspace(ctx):
     assert "PATH_DENIED" in text or "workspace" in text
 
 
-def test_rig_character_reports_missing_backend(ctx):
+def test_rig_character_reports_missing_backend(ctx, monkeypatch):
+    from unirigflow.backends import unirig
+
+    monkeypatch.setattr(unirig, "gpu_status", lambda: {"available": True, "detail": "fake GPU", "reason": None})
     (ctx.settings.workspace / "hero.glb").write_bytes(b"glTF")
     _, text, is_error = call(create_server(ctx), "rig_character", {"model_path": "hero.glb"})
     assert is_error
     assert "BACKEND_MISSING" in text
+
+
+def test_rig_character_reports_unavailable_gpu(ctx, monkeypatch):
+    from unirigflow.backends import unirig
+
+    monkeypatch.setattr(
+        unirig, "gpu_status", lambda: {"available": False, "detail": None, "reason": "测试用：无 GPU"}
+    )
+    (ctx.settings.workspace / "hero.glb").write_bytes(b"glTF")
+    _, text, is_error = call(create_server(ctx), "rig_character", {"model_path": "hero.glb"})
+    assert is_error
+    assert "GPU_UNAVAILABLE" in text
+    assert "测试用：无 GPU" in text
 
 
 def test_rig_character_validates_input_before_backend(ctx):

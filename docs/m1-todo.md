@@ -3,6 +3,11 @@
 M0 已在 macOS 上完成并验证（42 个测试通过，含 2 个真实 Blender 集成测试）。
 你在另一台机器上拉取后，按下面顺序推进 M1。
 
+> **M1 实现状态（已在 Windows 原生开发机完成代码部分，GPU 实测待补）**
+> - 已完成：固定版本（UniRig commit `6793c664`、HF revision `36842e2b`、OPT `facebook/opt-350m`）、`scripts/fetch_weights.py`（`--yes` / `--check` / `HF_ENDPOINT`，size+sha256 校验与离线 HF 缓存）、`install.sh` 独立 venv 与 CUDA 依赖矩阵 / 固定 commit clone / 可选 `--with-weights` / flash-attn 兼容回退、`backends/unirig.py` 的 5 阶段 `run_rig` 与 `tools/rig.py` 接入、`scripts/make_sample.py`、`scripts/smoke.sh`、`@pytest.mark.gpu` 集成测试、`docs/install-matrix.md` / README / THIRD_PARTY_NOTICES 更新。
+> - 已在本机验证（Windows 原生仅 Python 3.9，项目要求 3.11）：`ruff check .` 通过；全部 Python 文件 AST 解析通过；`install.sh` 与 `scripts/smoke.sh` 的 `bash -n` 通过；`scripts/fetch_weights.py --check` 在空缓存时退出码为 1；示例 GLB 可被 `inspect_glb` 解析；M1 新增/相关 8 个测试文件 79 passed、6 skipped（skipped 均为本机无 torch 的兼容实现测试）；全量 pytest（`--ignore=tests/test_server.py`）仅 7 项失败：6 项 `test_inspect.py` 因本机 Python 3.9 不支持 `zip(strict=...)`（M0 现有代码，3.11 下可用），1 项 `test_blender_postprocess.py` 因本机无 Blender。`tests/test_server.py` 未运行（fastmcp 需要 Python ≥ 3.11）。GPU/Blender 集成测试按预期跳过。
+> - 待 Linux/WSL2 + NVIDIA 机器：运行 `./install.sh --with-weights --yes`、`scripts/smoke.sh`、`UNIRIGFLOW_RUN_GPU_TESTS=1 .venv/bin/python -m pytest tests/test_gpu_integration.py -m gpu -s`，并把实测组合（GPU/驱动/CUDA/torch/spconv/torch_scatter/UniRig commit）填入 `docs/install-matrix.md` 的“实测状态”表，更新 README 状态。
+
 ## 1. 新机器首次准备
 
 ```bash

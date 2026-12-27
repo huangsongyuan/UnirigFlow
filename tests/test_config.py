@@ -15,6 +15,8 @@ def test_defaults_point_at_repo_workspace(monkeypatch, tmp_path):
     assert settings.blender is None
     assert settings.out_dir == settings.workspace / "out"
     assert settings.jobs_dir == settings.data_dir / "jobs"
+    assert settings.hf_home == settings.data_dir / "models" / "hf"
+    assert settings.hf_home == settings.models_dir / "hf"
     _ = repo_root  # only kept to document that tmp paths are not used here
 
 

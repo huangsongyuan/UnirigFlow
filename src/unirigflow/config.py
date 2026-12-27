@@ -79,6 +79,11 @@ class Settings:
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 
+    @property
+    def hf_home(self) -> Path:
+        """Offline HuggingFace cache root (models--* live under hub/)."""
+        return self.models_dir / "hf"
+
 
 def settings_from_env() -> Settings:
     data_dir = default_data_dir()
